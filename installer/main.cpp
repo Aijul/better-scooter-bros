@@ -55,7 +55,8 @@ std::filesystem::path ResolveInstallSubdir(const std::filesystem::path& targetDi
 
 bool HasAsiLoader(const std::filesystem::path& gameDir) {
     std::error_code ec;
-    return std::filesystem::exists(gameDir / L"dinput8.dll", ec) ||
+    return std::filesystem::exists(gameDir / L"xinput1_4.dll", ec) ||
+           std::filesystem::exists(gameDir / L"dinput8.dll", ec) ||
            std::filesystem::exists(gameDir / L"version.dll", ec);
 }
 
@@ -135,7 +136,7 @@ void HandleInstall(HWND owner) {
 
     std::wstring doneMsg = L"Better Scooter Bros was installed successfully to:\n" + installDir.wstring();
     if (!HasAsiLoader(targetDir)) {
-        doneMsg += L"\n\nNote: No ASI Loader (dinput8.dll or version.dll) was detected in the game directory. Make sure one is installed so the mod loads.";
+        doneMsg += L"\n\nNote: VISE (xinput1_4.dll) or another ASI loader (dinput8.dll / version.dll) was not detected in the game directory. Make sure VISE is installed so the mod loads.";
     }
     MessageBoxW(owner, doneMsg.c_str(), L"Better Scooter Bros", MB_OK | MB_ICONINFORMATION);
 }

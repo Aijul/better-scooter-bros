@@ -7,5 +7,5 @@ Better Scooter Bros - Quick Install (Windows)
    (To remove the mod later, run the same exe and click "Uninstall".)
 
 Notes:
-- Make sure a compatible ASI Loader (dinput8.dll or version.dll) is installed in your game directory.
+- Requires VISE (VI Script Extender, e.g. xinput1_4.dll) or another compatible ASI loader installed in your sixth title game directory.
 - Edit BetterScooterBros.ini (or click "Open Config" in the installer) to customize AutoEnterVehicleOnCall, StayInVehicleDuringRepair, and other toggles.
