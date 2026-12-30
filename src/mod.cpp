@@ -29,7 +29,7 @@ void Mod::Initialize(HMODULE moduleHandle) {
     }
 
     Logger::Instance().Initialize(m_moduleDir / "BetterScooterBros.log");
-    Logger::Instance().Info("Better Scooter Bros v0.1.0 initializing...");
+    Logger::Instance().Info("Better Scooter Bros v0.1.2 initializing...");
 
     auto& config = Config::Instance();
     config.Load(m_moduleDir / "BetterScooterBros.ini");
