@@ -1,6 +1,13 @@
-# Better Scooter Bros (GTA 6 ASI Mod)
+# Better Scooter Bros (Sixth Title ASI Mod)
 
-A lightweight C++ ASI/DLL quality-of-life mod for GTA 6 that keeps Jason inside his vehicle when calling and interacting with the Scooter Bros (such as for vehicle repairs), while keeping the full Scooter Bros interaction available.
+A lightweight, highly customizable C++ ASI/DLL quality-of-life mod for the sixth title that gives players control over vehicle behavior when calling and interacting with the Scooter Bros — such as staying inside the car during repairs and optionally auto-entering the vehicle on call — while keeping the full Scooter Bros interaction available.
+
+## Features (Configurable via `BetterScooterBros.ini`)
+- **`AutoEnterVehicleOnCall`**: Automatically get inside your vehicle whenever you call Scooter Bros.
+- **`StayInVehicleDuringRepair`**: Fixing a car while inside it does not force your character out of the vehicle.
+- **`OnlyWhenInsideVehicle`**: Choose whether the stay-in-vehicle behavior applies only when you are already inside the vehicle.
+- **`KeepInteractionAvailable`**: Keeps Scooter Bros interaction prompts and repair flow working while seated.
+- **`AllowManualExit`**: Lets you manually exit the vehicle at any time during the interaction.
 
 ## Status
 Currently at **Phase 1 (Project Scaffolding)** — see [ROADMAP.md](ROADMAP.md) for the full Windows-first and Linux/Proton development plan.
@@ -16,7 +23,7 @@ cmake --build build --config Release
 This produces `build/Release/BetterScooterBros.asi`.
 
 ## Installation
-1. Install a compatible GTA 6 ASI Loader (`dinput8.dll` or `version.dll`) into your GTA 6 game directory.
+1. Install a compatible ASI Loader (`dinput8.dll` or `version.dll`) into your sixth title game directory.
 2. Copy `BetterScooterBros.asi` and `BetterScooterBros.ini` into the game directory (or your ASI loader's `plugins/` folder).
 
 ### Linux (Proton / SteamOS — Planned Phase 5)

@@ -13,30 +13,57 @@ namespace bsb::hooks {
 
 namespace {
 
-// Phase 2 TODO: Populate these AOB signatures once GTA 6 PC binary analysis is complete.
+// Phase 2 TODO: Populate these AOB signatures once sixth title PC binary analysis is complete.
+constexpr std::string_view kScooterBrosCallPattern = "";
 constexpr std::string_view kForceExitVehiclePattern = "";
 constexpr std::string_view kScooterBrosOnFootGatePattern = "";
 
+using ScooterBrosCallFn = void(__fastcall*)(void* serviceContext, void* ped, void* targetVehicle);
 using ForceExitVehicleFn = void(__fastcall*)(void* ped, void* vehicle, std::uint32_t exitFlags);
 using ScooterBrosOnFootGateFn = bool(__fastcall*)(void* serviceContext, void* ped);
 
+ScooterBrosCallFn g_origScooterBrosCall = nullptr;
 ForceExitVehicleFn g_origForceExitVehicle = nullptr;
 ScooterBrosOnFootGateFn g_origScooterBrosOnFootGate = nullptr;
 
+void* g_scooterBrosCallTarget = nullptr;
 void* g_forceExitTarget = nullptr;
 void* g_onFootGateTarget = nullptr;
 
-// Phase 2/3 TODO: Replace with real Scooter Bros active-session detection.
+// Phase 2/3 TODO: Replace with real Scooter Bros active-session and player-in-vehicle checks.
 bool IsScooterBrosServiceActive() {
     return false;
 }
 
+bool IsPlayerInVehicle(void* /*ped*/) {
+    return false;
+}
+
+void RequestAutoEnterVehicle(void* /*ped*/, void* /*vehicle*/) {
+    // Phase 3 TODO: Dispatch task/native to enter the target vehicle automatically.
+    Logger::Instance().Debug("AutoEnterVehicleOnCall triggered (Phase 3 task dispatch pending).");
+}
+
+void __fastcall DetourScooterBrosCall(void* serviceContext, void* ped, void* targetVehicle) {
+    if (g_origScooterBrosCall) {
+        g_origScooterBrosCall(serviceContext, ped, targetVehicle);
+    }
+
+    const auto& cfg = Config::Instance();
+    if (cfg.enabled && cfg.autoEnterVehicleOnCall && !IsPlayerInVehicle(ped) && targetVehicle != nullptr) {
+        RequestAutoEnterVehicle(ped, targetVehicle);
+    }
+}
+
 void __fastcall DetourForceExitVehicle(void* ped, void* vehicle, std::uint32_t exitFlags) {
     const auto& cfg = Config::Instance();
-    if (cfg.enabled && IsScooterBrosServiceActive()) {
-        // Phase 3 TODO: Distinguish scripted Scooter Bros forced exit from manual player exit input.
-        Logger::Instance().Debug("Suppressed scripted forced vehicle exit during Scooter Bros interaction.");
-        return;
+    if (cfg.enabled && cfg.stayInVehicleDuringRepair && IsScooterBrosServiceActive()) {
+        const bool shouldSuppress = !cfg.onlyWhenInsideVehicle || IsPlayerInVehicle(ped);
+        if (shouldSuppress) {
+            // Phase 3 TODO: Distinguish scripted Scooter Bros forced exit from manual player exit input.
+            Logger::Instance().Debug("Suppressed scripted forced vehicle exit during Scooter Bros repair/service.");
+            return;
+        }
     }
 
     if (g_origForceExitVehicle) {
@@ -87,6 +114,13 @@ bool InstallSingleHook(std::string_view name, std::string_view pattern, void* de
 } // namespace
 
 bool InstallScooterBrosHooks() {
+    const bool callHookOk = InstallSingleHook(
+        "ScooterBrosCall",
+        kScooterBrosCallPattern,
+        reinterpret_cast<void*>(&DetourScooterBrosCall),
+        reinterpret_cast<void**>(&g_origScooterBrosCall),
+        g_scooterBrosCallTarget);
+
     const bool exitHookOk = InstallSingleHook(
         "ForceExitVehicle",
         kForceExitVehiclePattern,
@@ -101,10 +135,17 @@ bool InstallScooterBrosHooks() {
         reinterpret_cast<void**>(&g_origScooterBrosOnFootGate),
         g_onFootGateTarget);
 
-    return exitHookOk && gateHookOk;
+    return callHookOk && exitHookOk && gateHookOk;
 }
 
 void RemoveScooterBrosHooks() {
+    if (g_scooterBrosCallTarget) {
+        MH_DisableHook(g_scooterBrosCallTarget);
+        MH_RemoveHook(g_scooterBrosCallTarget);
+        g_scooterBrosCallTarget = nullptr;
+        g_origScooterBrosCall = nullptr;
+    }
+
     if (g_forceExitTarget) {
         MH_DisableHook(g_forceExitTarget);
         MH_RemoveHook(g_forceExitTarget);

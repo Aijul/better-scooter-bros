@@ -1,6 +1,6 @@
 # Better Scooter Bros — Development Roadmap
 
-**Goal:** A lightweight C++ ASI/DLL quality-of-life mod for GTA 6 that keeps Jason inside his vehicle when calling and interacting with the Scooter Bros (e.g., for vehicle repairs/service), while keeping the full Scooter Bros interaction and service flow intact.
+**Goal:** A lightweight, highly customizable C++ ASI/DLL quality-of-life mod for the sixth title that lets players control vehicle behavior when calling and interacting with the Scooter Bros — including staying inside the vehicle during repairs and optionally auto-entering the vehicle on call — while keeping the full Scooter Bros interaction intact.
 
 **Platform Priority:** Windows (x64) first, followed by Linux (Proton / Wine compatibility).
 
@@ -10,7 +10,7 @@
 - Initialize a C++20/23 CMake project producing a Windows x64 `.asi` (DLL) binary.
 - Integrate core libraries:
   - **Hooking:** SafetyHook or MinHook for x64 function detours.
-  - **Pattern Scanning:** Signature/AOB scanner so hooks survive GTA 6 title updates.
+  - **Pattern Scanning:** Signature/AOB scanner so hooks survive sixth title updates.
   - **Config & Logging:** Lightweight `.ini` parser (`BetterScooterBros.ini`) and file logger (`BetterScooterBros.log`).
 - Set up clean DLL entry point (`DllMain`) with background initialization thread to avoid loader lock issues.
 
@@ -20,12 +20,13 @@
 - Map any script conditions that block or stall the Scooter Bros interaction if the player is still seated in the vehicle (e.g., `IsPedInVehicle` checks, interaction prompt triggers, repair animations, and camera/control locks).
 
 ## Phase 3: Core Mod Implementation (Windows)
-- **Suppress Forced Exit:** Intercept and block the scripted vehicle-exit call only when Jason is already seated in a vehicle and a Scooter Bros request is active.
+- **Auto-Enter Vehicle on Call (Optional):** Optionally trigger entering the nearby/target vehicle automatically whenever the player calls Scooter Bros.
+- **Stay in Vehicle During Repair (Optional):** Intercept and block the scripted vehicle-exit call when fixing/servicing a car from inside, with a toggle for whether this applies only when already seated in the vehicle.
 - **Preserve Interaction Flow:** Spoof or bypass any "must be on foot" gate strictly for the Scooter Bros interaction prompt and repair/service completion so scripts never soft-lock.
 - **Edge-Case Handling:**
   - Allow the player to manually exit the vehicle at any time.
   - Cleanly reset state if the player drives away, switches vehicles, cancels the call, or the vehicle is destroyed.
-  - Test across vehicle classes (cars, trucks, motorcycles) and free-roam vs. mission contexts.
+  - Expand with additional toggles discovered during testing.
 
 ## Phase 4: Configuration, Stability & Packaging (Windows)
 - Add user-configurable options in `BetterScooterBros.ini`:
