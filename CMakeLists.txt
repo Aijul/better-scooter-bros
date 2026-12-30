@@ -25,6 +25,10 @@ add_library(BetterScooterBros SHARED
     src/logger.hpp
     src/pattern_scanner.cpp
     src/pattern_scanner.hpp
+    src/signatures.cpp
+    src/signatures.hpp
+    src/state_tracker.cpp
+    src/state_tracker.hpp
     src/hooks/scooter_bros_hooks.cpp
     src/hooks/scooter_bros_hooks.hpp
 )

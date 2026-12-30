@@ -27,6 +27,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
           Copy-Item build/Release/BetterScooterBros.asi dist/windows/
           Copy-Item BetterScooterBros.ini dist/windows/
+          Copy-Item signatures.ini dist/windows/
 
       - name: Upload Windows ASI artifact
         uses: actions/upload-artifact@v4
@@ -63,6 +64,7 @@ jobs:
           mkdir -p dist/mingw
           cp build/BetterScooterBros.asi dist/mingw/
           cp BetterScooterBros.ini dist/mingw/
+          cp signatures.ini dist/mingw/
 
       - name: Upload MinGW ASI artifact
         uses: actions/upload-artifact@v4

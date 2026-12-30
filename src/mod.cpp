@@ -2,6 +2,7 @@
 
 #include "config.hpp"
 #include "logger.hpp"
+#include "signatures.hpp"
 #include "hooks/scooter_bros_hooks.hpp"
 
 #include <MinHook.h>
@@ -33,6 +34,8 @@ void Mod::Initialize(HMODULE moduleHandle) {
     auto& config = Config::Instance();
     config.Load(m_moduleDir / "BetterScooterBros.ini");
     Logger::Instance().SetDebugEnabled(config.debugLog);
+
+    Signatures::Instance().Load(m_moduleDir / "signatures.ini");
 
     if (!config.enabled) {
         Logger::Instance().Info("Mod is disabled in BetterScooterBros.ini. Skipping hook installation.");
