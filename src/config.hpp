@@ -13,10 +13,6 @@ struct Config {
     bool onlyWhenInsideVehicle = true;
     bool autoEnterVehicleOnCall = false;
     bool stayInVehicleDuringRepair = true;
-    bool allowManualExit = true;
-
-    // [Interaction]
-    bool keepInteractionAvailable = true;
 
     static Config& Instance();
     void Load(const std::filesystem::path& iniPath);

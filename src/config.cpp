@@ -76,10 +76,6 @@ void Config::Load(const std::filesystem::path& iniPath) {
             autoEnterVehicleOnCall = ParseBool(val, autoEnterVehicleOnCall);
         } else if (key == "stayinvehicleduringrepair") {
             stayInVehicleDuringRepair = ParseBool(val, stayInVehicleDuringRepair);
-        } else if (key == "allowmanualexit") {
-            allowManualExit = ParseBool(val, allowManualExit);
-        } else if (key == "keepinteractionavailable") {
-            keepInteractionAvailable = ParseBool(val, keepInteractionAvailable);
         }
     }
 
@@ -103,12 +99,7 @@ void Config::SaveDefault(const std::filesystem::path& iniPath) const {
          << "; Automatically enter the nearby/target vehicle every time you call Scooter Bros\n"
          << "AutoEnterVehicleOnCall=false\n"
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
-         << "StayInVehicleDuringRepair=true\n"
-         << "; Still allow the player to manually exit the vehicle at any time\n"
-         << "AllowManualExit=true\n\n"
-         << "[Interaction]\n"
-         << "; Keep the Scooter Bros interaction prompt and repair flow available while seated\n"
-         << "KeepInteractionAvailable=true\n";
+         << "StayInVehicleDuringRepair=true\n";
 }
 
 } // namespace bsb

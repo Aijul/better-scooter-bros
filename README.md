@@ -4,10 +4,8 @@ A lightweight, highly customizable C++ ASI/DLL quality-of-life mod for the sixth
 
 ## Features (Configurable via `BetterScooterBros.ini`)
 - **`AutoEnterVehicleOnCall`**: Automatically get inside your vehicle whenever you call Scooter Bros.
-- **`StayInVehicleDuringRepair`**: Fixing a car while inside it does not force your character out of the vehicle.
+- **`StayInVehicleDuringRepair`**: Fixing a car while inside it does not force your character out of the vehicle (while keeping Scooter Bros interactions working).
 - **`OnlyWhenInsideVehicle`**: Choose whether the stay-in-vehicle behavior applies only when you are already inside the vehicle.
-- **`KeepInteractionAvailable`**: Keeps Scooter Bros interaction prompts and repair flow working while seated.
-- **`AllowManualExit`**: Lets you manually exit the vehicle at any time during the interaction.
 
 ## Status
 Currently at **Phase 1 (Project Scaffolding)** — see [ROADMAP.md](ROADMAP.md) for the full Windows-first and Linux/Proton development plan.

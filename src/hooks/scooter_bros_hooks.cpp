@@ -64,10 +64,9 @@ void __fastcall DetourForceExitVehicle(void* ped, void* vehicle, std::uint32_t e
     const auto& tracker = StateTracker::Instance();
 
     if (cfg.enabled && cfg.stayInVehicleDuringRepair && tracker.IsServiceActive()) {
-        const bool manualExitAllowed = cfg.allowManualExit && tracker.IsManualExitActive();
         const bool passesSeatCheck = !cfg.onlyWhenInsideVehicle || IsPlayerInVehicle(ped);
 
-        if (!manualExitAllowed && passesSeatCheck) {
+        if (!tracker.IsManualExitActive() && passesSeatCheck) {
             Logger::Instance().Debug("Suppressed scripted forced vehicle exit during Scooter Bros repair/service.");
             return;
         }
@@ -80,7 +79,7 @@ void __fastcall DetourForceExitVehicle(void* ped, void* vehicle, std::uint32_t e
 
 bool __fastcall DetourScooterBrosOnFootGate(void* serviceContext, void* ped) {
     const auto& cfg = Config::Instance();
-    if (cfg.enabled && cfg.keepInteractionAvailable && StateTracker::Instance().IsServiceActive()) {
+    if (cfg.enabled && cfg.stayInVehicleDuringRepair && StateTracker::Instance().IsServiceActive()) {
         Logger::Instance().Debug("Bypassed Scooter Bros on-foot requirement while player is inside vehicle.");
         return true;
     }
