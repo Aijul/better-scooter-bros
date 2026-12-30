@@ -3,8 +3,8 @@ Better Scooter Bros - Quick Install (Windows)
 
 1. Extract ALL files from this zip into a temporary folder.
 2. Run BetterScooterBrosInstaller.exe.
-3. Click "Browse..." to choose your sixth title game directory, then click "Install".
-   (To remove the mod later, run the same exe and click "Uninstall".)
+3. Click "Browse..." to choose your sixth title game directory, toggle your preferred options, and click "Install".
+   (To remove the mod later, run the same exe and click "Uninstall". If running from source with CMake + MSVC installed, you can also click "Build ASI" to compile a fresh BetterScooterBros.asi.)
 
 Notes:
 - Requires VISE (VI Script Extender, e.g. xinput1_4.dll) or another compatible ASI loader installed in your sixth title game directory.

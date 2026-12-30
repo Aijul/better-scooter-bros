@@ -25,8 +25,8 @@ Each release provides two options:
 
 ### Option 1: 2-Click Installer (`.exe` Package)
 1. Download and extract `BetterScooterBros-vX.Y.Z-Windows-x64-Installer.zip`.
-2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your sixth title game directory, and click **Install** (or **Uninstall** to remove all mod files cleanly).
-   - Automatically detects a `plugins/` subfolder if present, preserves existing `BetterScooterBros.ini` settings, and checks for **VISE** (`xinput1_4.dll`) or another ASI loader.
+2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your sixth title game directory, toggle your preferred options (`OnlyWhenInsideVehicle`, `AutoEnterVehicleOnCall`, `StayInVehicleDuringRepair`, `DebugLog`), and click **Install** (or **Uninstall** to remove all mod files cleanly).
+   - Automatically detects a `plugins/` subfolder if present, checks for **VISE** (`xinput1_4.dll`) or another ASI loader, and includes a **Build ASI** button if you want to recompile `BetterScooterBros.asi` from a cloned repo with CMake + MSVC.
 
 ### Option 2: Standalone ASI/DLL Only (Manual)
 1. Install **VISE** (VI Script Extender) or another compatible ASI loader into your sixth title game directory.
