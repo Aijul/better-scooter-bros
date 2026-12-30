@@ -66,6 +66,7 @@ target_compile_definitions(BetterScooterBros PRIVATE
 # Two-click native Windows / Wine GUI Installer & Uninstaller
 add_executable(BetterScooterBrosInstaller WIN32
     installer/main.cpp
+    installer/installer.rc
 )
 
 target_link_libraries(BetterScooterBrosInstaller PRIVATE

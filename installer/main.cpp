@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <ShlObj.h>
+#include <shellapi.h>
 
 #include <filesystem>
 #include <string>
@@ -11,7 +12,8 @@ constexpr int kIdPathEdit = 101;
 constexpr int kIdBrowseBtn = 102;
 constexpr int kIdInstallBtn = 103;
 constexpr int kIdUninstallBtn = 104;
-constexpr int kIdStatusLabel = 105;
+constexpr int kIdConfigBtn = 105;
+constexpr int kIdStatusLabel = 106;
 
 HWND g_pathEdit = nullptr;
 HWND g_statusLabel = nullptr;
@@ -40,6 +42,21 @@ void SetStatus(const std::wstring& message) {
     if (g_statusLabel) {
         SetWindowTextW(g_statusLabel, message.c_str());
     }
+}
+
+std::filesystem::path ResolveInstallSubdir(const std::filesystem::path& targetDir) {
+    std::error_code ec;
+    const auto pluginsDir = targetDir / L"plugins";
+    if (std::filesystem::exists(pluginsDir, ec) && std::filesystem::is_directory(pluginsDir, ec)) {
+        return pluginsDir;
+    }
+    return targetDir;
+}
+
+bool HasAsiLoader(const std::filesystem::path& gameDir) {
+    std::error_code ec;
+    return std::filesystem::exists(gameDir / L"dinput8.dll", ec) ||
+           std::filesystem::exists(gameDir / L"version.dll", ec);
 }
 
 void BrowseForGameFolder(HWND owner) {
@@ -86,11 +103,7 @@ void HandleInstall(HWND owner) {
         return;
     }
 
-    // Install into plugins/ subfolder if the user's ASI loader already has one; otherwise root game folder.
-    std::filesystem::path installDir = targetDir;
-    if (std::filesystem::exists(targetDir / L"plugins", ec) && std::filesystem::is_directory(targetDir / L"plugins", ec)) {
-        installDir = targetDir / L"plugins";
-    }
+    const std::filesystem::path installDir = ResolveInstallSubdir(targetDir);
 
     const std::vector<std::wstring> requiredFiles = {
         L"BetterScooterBros.asi",
@@ -111,7 +124,7 @@ void HandleInstall(HWND owner) {
         }
     }
 
-    // Preserve user's existing BetterScooterBros.ini if they already customized it.
+    // Preserve user's existing BetterScooterBros.ini if already customized.
     const auto iniSrc = sourceDir / L"BetterScooterBros.ini";
     const auto iniDst = installDir / L"BetterScooterBros.ini";
     if (std::filesystem::exists(iniSrc, ec) && !std::filesystem::exists(iniDst, ec)) {
@@ -119,7 +132,11 @@ void HandleInstall(HWND owner) {
     }
 
     SetStatus(L"Installed to: " + installDir.wstring());
-    const std::wstring doneMsg = L"Better Scooter Bros was installed successfully to:\n" + installDir.wstring();
+
+    std::wstring doneMsg = L"Better Scooter Bros was installed successfully to:\n" + installDir.wstring();
+    if (!HasAsiLoader(targetDir)) {
+        doneMsg += L"\n\nNote: No ASI Loader (dinput8.dll or version.dll) was detected in the game directory. Make sure one is installed so the mod loads.";
+    }
     MessageBoxW(owner, doneMsg.c_str(), L"Better Scooter Bros", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -174,6 +191,33 @@ void HandleUninstall(HWND owner) {
     }
 }
 
+void HandleOpenConfig(HWND owner) {
+    std::error_code ec;
+    const std::wstring targetStr = GetSelectedPath();
+    std::filesystem::path iniPath;
+
+    if (!targetStr.empty()) {
+        const auto installDir = ResolveInstallSubdir(std::filesystem::path(targetStr));
+        if (std::filesystem::exists(installDir / L"BetterScooterBros.ini", ec)) {
+            iniPath = installDir / L"BetterScooterBros.ini";
+        }
+    }
+
+    if (iniPath.empty()) {
+        const auto localIni = GetInstallerDirectory() / L"BetterScooterBros.ini";
+        if (std::filesystem::exists(localIni, ec)) {
+            iniPath = localIni;
+        }
+    }
+
+    if (iniPath.empty()) {
+        MessageBoxW(owner, L"BetterScooterBros.ini was not found yet. Install the mod first.", L"Better Scooter Bros", MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    ShellExecuteW(owner, L"open", iniPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
@@ -204,16 +248,23 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         HWND installBtn = CreateWindowExW(
             0, L"BUTTON", L"Install",
             WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-            16, 86, 228, 34,
+            16, 86, 150, 34,
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdInstallBtn)), nullptr, nullptr);
         SendMessageW(installBtn, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
 
         HWND uninstallBtn = CreateWindowExW(
             0, L"BUTTON", L"Uninstall",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            256, 86, 228, 34,
+            175, 86, 150, 34,
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdUninstallBtn)), nullptr, nullptr);
         SendMessageW(uninstallBtn, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+
+        HWND configBtn = CreateWindowExW(
+            0, L"BUTTON", L"Open Config",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            334, 86, 150, 34,
+            hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdConfigBtn)), nullptr, nullptr);
+        SendMessageW(configBtn, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
 
         g_statusLabel = CreateWindowExW(
             0, L"STATIC", L"Ready.",
@@ -236,6 +287,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (controlId == kIdUninstallBtn) {
             HandleUninstall(hwnd);
+            return 0;
+        }
+        if (controlId == kIdConfigBtn) {
+            HandleOpenConfig(hwnd);
             return 0;
         }
         break;
