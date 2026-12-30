@@ -62,3 +62,28 @@ target_compile_definitions(BetterScooterBros PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
 )
+
+# Two-click native Windows / Wine GUI Installer & Uninstaller
+add_executable(BetterScooterBrosInstaller WIN32
+    installer/main.cpp
+)
+
+target_link_libraries(BetterScooterBrosInstaller PRIVATE
+    shell32
+    ole32
+)
+
+target_compile_definitions(BetterScooterBrosInstaller PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    UNICODE
+    _UNICODE
+)
+
+if (MSVC)
+    target_compile_options(BetterScooterBrosInstaller PRIVATE /W4 /permissive- /Zc:__cplusplus)
+    set_property(TARGET BetterScooterBrosInstaller PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+elseif (MINGW)
+    target_compile_options(BetterScooterBrosInstaller PRIVATE -Wall -Wextra)
+    target_link_options(BetterScooterBrosInstaller PRIVATE -static -static-libgcc -static-libstdc++)
+endif()

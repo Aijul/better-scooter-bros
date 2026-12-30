@@ -26,6 +26,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
           Copy-Item build/Release/BetterScooterBros.asi dist/windows/
+          Copy-Item build/Release/BetterScooterBrosInstaller.exe dist/windows/
           Copy-Item BetterScooterBros.ini dist/windows/
           Copy-Item signatures.ini dist/windows/
 
@@ -63,6 +64,7 @@ jobs:
         run: |
           mkdir -p dist/mingw
           cp build/BetterScooterBros.asi dist/mingw/
+          cp build/BetterScooterBrosInstaller.exe dist/mingw/
           cp BetterScooterBros.ini dist/mingw/
           cp signatures.ini dist/mingw/
 

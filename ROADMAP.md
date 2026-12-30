@@ -32,7 +32,7 @@
 - Add user-configurable options in `BetterScooterBros.ini`:
   - Toggle mod on/off, debug logging, and optional behavior tweaks (e.g., allow rolling down window / camera lock preference).
 - Add graceful signature-miss handling (log a clear warning and disable affected hooks instead of crashing after a game patch).
-- Package release zip with `.asi`, default `.ini`, and installation instructions for standard ASI loaders (`dinput8.dll` / `version.dll`).
+- Package release zip with `.asi`, default `.ini`, `signatures.ini`, and the two-click GUI `BetterScooterBrosInstaller.exe` (install/uninstall by choosing the sixth title game directory).
 
 ## Phase 5: Linux Support (Proton / Wine)
 - **Runtime Compatibility Audit:**

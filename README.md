@@ -22,9 +22,14 @@ cmake --build build --config Release
 
 This produces `build/Release/BetterScooterBros.asi`.
 
-## Installation
+## Installation (2-Click Installer)
+1. Download and extract the release archive.
+2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your sixth title game directory, and click **Install** (or **Uninstall** to remove all mod files cleanly).
+   - If your ASI loader uses a `plugins/` subfolder, the installer automatically places files there and preserves any existing `BetterScooterBros.ini` customizations.
+
+### Manual Installation
 1. Install a compatible ASI Loader (`dinput8.dll` or `version.dll`) into your sixth title game directory.
-2. Copy `BetterScooterBros.asi` and `BetterScooterBros.ini` into the game directory (or your ASI loader's `plugins/` folder).
+2. Copy `BetterScooterBros.asi`, `BetterScooterBros.ini`, and `signatures.ini` into the game directory (or `plugins/`).
 
 ### Linux (Proton / SteamOS — Planned Phase 5)
 Set your Steam launch options so Proton loads the ASI loader DLL:
