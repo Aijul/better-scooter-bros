@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      build_linux:
+        description: 'Run Linux MinGW-w64 cross-build (currently on hold)'
+        type: boolean
+        default: false
 
 jobs:
   build-windows-msvc:
@@ -21,23 +26,28 @@ jobs:
       - name: Build Release
         run: cmake --build build --config Release
 
-      - name: Stage artifact
+      - name: Stage Windows artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          Copy-Item build/Release/BetterScooterBros.asi dist/windows/
-          Copy-Item build/Release/BetterScooterBrosInstaller.exe dist/windows/
-          Copy-Item BetterScooterBros.ini dist/windows/
-          Copy-Item signatures.ini dist/windows/
+          New-Item -ItemType Directory -Force -Path dist/installer, dist/asi-only | Out-Null
+          Copy-Item build/Release/BetterScooterBros.asi, build/Release/BetterScooterBrosInstaller.exe, BetterScooterBros.ini, signatures.ini, installer/INSTALL.txt dist/installer/
+          Copy-Item build/Release/BetterScooterBros.asi, BetterScooterBros.ini, signatures.ini dist/asi-only/
 
-      - name: Upload Windows ASI artifact
+      - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BetterScooterBros-Windows-x64
-          path: dist/windows/
+          name: BetterScooterBros-Windows-x64-Installer
+          path: dist/installer/
+
+      - name: Upload Windows ASI-Only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterScooterBros-Windows-x64-ASI-Only
+          path: dist/asi-only/
 
   build-linux-mingw:
-    name: Linux Cross-Build (MinGW-w64 x64 for Proton)
+    name: Linux Cross-Build (On Hold - Manual Only)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_linux == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -63,12 +73,9 @@ jobs:
       - name: Stage artifact
         run: |
           mkdir -p dist/mingw
-          cp build/BetterScooterBros.asi dist/mingw/
-          cp build/BetterScooterBrosInstaller.exe dist/mingw/
-          cp BetterScooterBros.ini dist/mingw/
-          cp signatures.ini dist/mingw/
+          cp build/BetterScooterBros.asi build/BetterScooterBrosInstaller.exe BetterScooterBros.ini signatures.ini dist/mingw/
 
-      - name: Upload MinGW ASI artifact
+      - name: Upload MinGW artifact
         uses: actions/upload-artifact@v4
         with:
           name: BetterScooterBros-MinGW-x64

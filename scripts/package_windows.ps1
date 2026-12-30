@@ -6,38 +6,67 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$packageName = "BetterScooterBros-v$Version-Windows-x64"
-$stageDir = Join-Path $OutDir $packageName
-$zipPath = Join-Path $OutDir "$packageName.zip"
+$installerPkgName = "BetterScooterBros-v$Version-Windows-x64-Installer"
+$asiOnlyPkgName   = "BetterScooterBros-v$Version-Windows-x64-ASI-Only"
 
-if (Test-Path $stageDir) {
-    Remove-Item -Recurse -Force $stageDir
+$installerStage = Join-Path $OutDir $installerPkgName
+$asiOnlyStage   = Join-Path $OutDir $asiOnlyPkgName
+
+$installerZip = Join-Path $OutDir "$installerPkgName.zip"
+$asiOnlyZip   = Join-Path $OutDir "$asiOnlyPkgName.zip"
+$standaloneAsi = Join-Path $OutDir "BetterScooterBros.asi"
+
+foreach ($path in @($installerStage, $asiOnlyStage, $installerZip, $asiOnlyZip, $standaloneAsi)) {
+    if (Test-Path $path) {
+        Remove-Item -Recurse -Force $path
+    }
 }
-if (Test-Path $zipPath) {
-    Remove-Item -Force $zipPath
-}
 
-New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+New-Item -ItemType Directory -Force -Path $installerStage | Out-Null
+New-Item -ItemType Directory -Force -Path $asiOnlyStage | Out-Null
 
-$filesToCopy = @(
-    (Join-Path $BuildDir "BetterScooterBros.asi"),
-    (Join-Path $BuildDir "BetterScooterBrosInstaller.exe"),
+$asiBinary = Join-Path $BuildDir "BetterScooterBros.asi"
+$installerExe = Join-Path $BuildDir "BetterScooterBrosInstaller.exe"
+
+$installerFiles = @(
+    $asiBinary,
+    $installerExe,
     "BetterScooterBros.ini",
     "signatures.ini",
     "installer/INSTALL.txt",
     "README.md"
 )
 
-foreach ($file in $filesToCopy) {
+$asiOnlyFiles = @(
+    $asiBinary,
+    "BetterScooterBros.ini",
+    "signatures.ini"
+)
+
+foreach ($file in $installerFiles) {
     if (-not (Test-Path $file)) {
-        throw "Required package file not found: $file"
+        throw "Required file not found: $file"
     }
-    Copy-Item $file $stageDir
+    Copy-Item $file $installerStage
 }
 
-Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
-$hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash
-"$hash  $packageName.zip" | Out-File -Encoding ascii (Join-Path $OutDir "$packageName.sha256")
+foreach ($file in $asiOnlyFiles) {
+    Copy-Item $file $asiOnlyStage
+}
 
-Write-Host "Packaged Windows release: $zipPath"
-Write-Host "SHA-256: $hash"
+Copy-Item $asiBinary $standaloneAsi
+
+Compress-Archive -Path (Join-Path $installerStage "*") -DestinationPath $installerZip -Force
+Compress-Archive -Path (Join-Path $asiOnlyStage "*") -DestinationPath $asiOnlyZip -Force
+
+$checksumLines = @(
+    "$((Get-FileHash $installerZip -Algorithm SHA256).Hash)  $installerPkgName.zip",
+    "$((Get-FileHash $asiOnlyZip -Algorithm SHA256).Hash)  $asiOnlyPkgName.zip",
+    "$((Get-FileHash $standaloneAsi -Algorithm SHA256).Hash)  BetterScooterBros.asi"
+)
+$checksumLines | Out-File -Encoding ascii (Join-Path $OutDir "BetterScooterBros-v$Version-SHA256.txt")
+
+Write-Host "Packaged Windows releases:"
+Write-Host "  1. Installer Package: $installerZip"
+Write-Host "  2. ASI-Only Package:  $asiOnlyZip"
+Write-Host "  3. Standalone ASI:    $standaloneAsi"

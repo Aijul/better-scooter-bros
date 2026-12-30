@@ -22,17 +22,20 @@ cmake --build build --config Release
 
 This produces `build/Release/BetterScooterBros.asi`.
 
-## Installation (2-Click Installer)
-1. Download and extract the release archive.
+## Download & Installation (Windows x64)
+Each release provides two options:
+
+### Option 1: 2-Click Installer (`.exe` Package)
+1. Download and extract `BetterScooterBros-vX.Y.Z-Windows-x64-Installer.zip`.
 2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your sixth title game directory, and click **Install** (or **Uninstall** to remove all mod files cleanly).
-   - If your ASI loader uses a `plugins/` subfolder, the installer automatically places files there and preserves any existing `BetterScooterBros.ini` customizations.
+   - Automatically detects a `plugins/` subfolder if present, preserves existing `BetterScooterBros.ini` settings, and warns if no ASI loader is detected.
 
-### Manual Installation
+### Option 2: Standalone ASI/DLL Only (Manual)
 1. Install a compatible ASI Loader (`dinput8.dll` or `version.dll`) into your sixth title game directory.
-2. Copy `BetterScooterBros.asi`, `BetterScooterBros.ini`, and `signatures.ini` into the game directory (or `plugins/`).
+2. Download `BetterScooterBros-vX.Y.Z-Windows-x64-ASI-Only.zip` (or standalone `BetterScooterBros.asi`) and copy the files into your game directory (or `plugins/`).
 
-### Linux (Proton / SteamOS — Planned Phase 5)
-Set your Steam launch options so Proton loads the ASI loader DLL:
+### Linux (Proton / SteamOS — On Hold)
+Linux support is currently on hold while focusing on Windows. Steam launch override for future testing:
 ```bash
 WINEDLLOVERRIDES="dinput8=n,b" %command%
 ```

@@ -2,7 +2,7 @@
 
 **Goal:** A lightweight, highly customizable C++ ASI/DLL quality-of-life mod for the sixth title that lets players control vehicle behavior when calling and interacting with the Scooter Bros — including staying inside the vehicle during repairs and optionally auto-entering the vehicle on call — while keeping the full Scooter Bros interaction intact.
 
-**Platform Priority:** Windows (x64) first, followed by Linux (Proton / Wine compatibility).
+**Platform Priority:** Windows (x64) primary focus. Linux (Proton / Wine) support is **on hold** until Windows release is stable.
 
 ---
 
@@ -32,9 +32,11 @@
 - Add user-configurable options in `BetterScooterBros.ini`:
   - Toggle mod on/off, debug logging, and optional behavior tweaks (e.g., allow rolling down window / camera lock preference).
 - Add graceful signature-miss handling (log a clear warning and disable affected hooks instead of crashing after a game patch).
-- Package release zip with `.asi`, default `.ini`, `signatures.ini`, and the two-click GUI `BetterScooterBrosInstaller.exe` (install/uninstall by choosing the sixth title game directory).
+- Package two Windows download options on GitHub Releases:
+  - **2-Click Installer Package** (`BetterScooterBrosInstaller.exe` + `.asi` + `.ini` + `signatures.ini`).
+  - **Standalone ASI/DLL-Only Package** (`BetterScooterBros.asi` + `.ini` + `signatures.ini`, plus direct `.asi` download) for manual installs.
 
-## Phase 5: Linux Support (Proton / Wine)
+## Phase 5: Linux Support (Proton / Wine) — *On Hold*
 - **Runtime Compatibility Audit:**
   - Avoid fragile Windows-only internals (e.g., unstable VEH/SEH hacks, undocumented NTDLL calls).
   - Normalize file paths and INI/log loading for Wine/Proton prefixes.
