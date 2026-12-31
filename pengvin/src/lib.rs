@@ -1,4 +1,4 @@
-//! Native Linux PengVIn ABI v1.6 edition of Better Scooter Bros (`v0.7.0`).
+//! Native Linux PengVIn ABI v1.6 edition of Better Scooter Bros (`v0.8.0`).
 //!
 //! Keeps the player inside their vehicle when calling Scooter Bros to repair a car (Option 1), and
 //! optionally places them straight into the driver's seat when calling Scooter Bros to deliver a
@@ -921,7 +921,7 @@ impl NativeMod for BetterScooterBros {
         host.log(
             LogLevel::Info,
             &format!(
-                "Better Scooter Bros v0.7.0 initializing (base={base:#x}, size={size:#x}, ts={timestamp:#x})"
+                "Better Scooter Bros v0.8.0 initializing (base={base:#x}, size={size:#x}, ts={timestamp:#x})"
             ),
         );
 
@@ -1094,7 +1094,7 @@ impl NativeMod for BetterScooterBros {
         host.log(
             LogLevel::Info,
             &format!(
-                "Better Scooter Bros v0.7.0 loaded (8 chained detours active; stay={}, autoEnter={}, onlyWhenInside={})",
+                "Better Scooter Bros v0.8.0 loaded (8 chained detours active; stay={}, autoEnter={}, onlyWhenInside={})",
                 TRACKER.stay_in_vehicle.load(Ordering::Relaxed),
                 TRACKER.auto_enter.load(Ordering::Relaxed),
                 TRACKER.only_when_inside.load(Ordering::Relaxed),

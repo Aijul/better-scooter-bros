@@ -456,7 +456,7 @@ bool InstallSingleHook(std::size_t slot, const char* name, uint64_t rva, void* d
 DWORD WINAPI InitThreadProc(LPVOID /*param*/) {
     const auto moduleDir = GetModuleDirectory(g_selfModule);
     bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.7.0 (Standalone DLL, No VISE) initializing...");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.8.0 (Standalone DLL, No VISE) initializing...");
 
     auto& cfg = bsb::Config::Instance();
     cfg.Load(moduleDir / "BetterScooterBros.ini");
@@ -505,7 +505,7 @@ DWORD WINAPI InitThreadProc(LPVOID /*param*/) {
 
     if (ok) {
         g_hooksInstalled.store(true, std::memory_order_release);
-        bsb::Logger::Instance().Info("Better Scooter Bros v0.7.0 (Standalone DLL) active.");
+        bsb::Logger::Instance().Info("Better Scooter Bros v0.8.0 (Standalone DLL) active.");
     } else {
         bsb::Logger::Instance().Warn("One or more hooks failed to install.");
     }

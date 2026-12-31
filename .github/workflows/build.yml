@@ -93,6 +93,48 @@ jobs:
           name: BetterScooterBros-Linux-PengVIn-x64
           path: dist/pengvin/
 
+  build-linux-universal:
+    name: Linux Native (Universal x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run unit & live detour tests
+        run: cargo test --locked --manifest-path linux-universal/Cargo.toml
+
+      - name: Run clippy
+        run: cargo clippy --locked --manifest-path linux-universal/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Release (.so)
+        run: cargo build --release --locked --manifest-path linux-universal/Cargo.toml
+
+      - name: Smoke-test LD_PRELOAD safety
+        run: |
+          SO="$PWD/linux-universal/target/release/libbetter_scooter_bros_universal.so"
+          readelf -S "$SO" | grep -q init_array
+          TMPD=$(mktemp -d)
+          (cd "$TMPD" && LD_PRELOAD="$SO" /bin/true && test -z "$(ls -A "$TMPD")")
+          rm -rf "$TMPD"
+
+      - name: Stage Universal Linux package
+        run: |
+          mkdir -p dist/linux-universal
+          cp linux-universal/target/release/libbetter_scooter_bros_universal.so \
+             BetterScooterBros.ini \
+             dist/linux-universal/
+
+      - name: Upload Linux Universal artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterScooterBros-Linux-Universal-x64
+          path: dist/linux-universal/
+
   build-linux-mingw:
     name: Linux MinGW Cross-Build (Manual Only)
     if: github.event_name == 'workflow_dispatch' && inputs.build_linux == true

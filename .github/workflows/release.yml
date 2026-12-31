@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.7.0)'
+        description: 'Release version (e.g. 0.8.0)'
         required: true
-        default: '0.7.0'
+        default: '0.8.0'
 
 permissions:
   contents: write
@@ -104,9 +104,57 @@ jobs:
             dist/libbetter_scooter_bros.so
             dist/BetterScooterBros-v${{ steps.ver.outputs.version }}-Linux-PengVIn-SHA256.txt
 
+  package-linux-universal:
+    name: Build & Package Linux Universal Release (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run unit & live detour tests
+        run: cargo test --locked --manifest-path linux-universal/Cargo.toml
+
+      - name: Build Release (.so)
+        run: cargo build --release --locked --manifest-path linux-universal/Cargo.toml
+
+      - name: Package Linux Universal release
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          PKG="BetterScooterBros-v${V}-Linux-Universal-x64"
+          mkdir -p "dist/stage/${PKG}"
+          cp linux-universal/target/release/libbetter_scooter_bros_universal.so \
+             BetterScooterBros.ini \
+             README.md \
+             "dist/stage/${PKG}/"
+          tar -czf "dist/${PKG}.tar.gz" -C dist/stage "${PKG}"
+          cp linux-universal/target/release/libbetter_scooter_bros_universal.so dist/libbetter_scooter_bros_universal.so
+          (cd dist && sha256sum "${PKG}.tar.gz" libbetter_scooter_bros_universal.so > "BetterScooterBros-v${V}-Linux-Universal-SHA256.txt")
+
+      - name: Upload Linux Universal Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-universal
+          path: |
+            dist/BetterScooterBros-v${{ steps.ver.outputs.version }}-Linux-Universal-x64.tar.gz
+            dist/libbetter_scooter_bros_universal.so
+            dist/BetterScooterBros-v${{ steps.ver.outputs.version }}-Linux-Universal-SHA256.txt
+
   publish-release:
     name: Publish GitHub Release
-    needs: [package-windows, package-linux-pengvin]
+    needs: [package-windows, package-linux-pengvin, package-linux-universal]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -120,6 +168,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: release-linux-pengvin
+          path: release-assets
+
+      - name: Download Linux Universal assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux-universal
           path: release-assets
 
       - name: Publish GitHub Release (on tag push)
