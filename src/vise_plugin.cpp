@@ -8,6 +8,7 @@
 #include "config.hpp"
 #include "logger.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -18,10 +19,14 @@
 
 namespace {
 
-// Verified GTA VI 1.0.2.1 native handler RVAs (from natives.1.0.2.1.json).
+// Verified 1.0.2.1 native handler RVAs (from vodka-ijul/profiles/natives.1.0.2.1.json).
 constexpr uint64_t kRvaTaskLeaveVehicle = 0x044C74A0ULL;         // TASK::TASK_LEAVE_VEHICLE
 constexpr uint64_t kRvaTaskLeaveAnyVehicle = 0x044C7440ULL;      // TASK::TASK_LEAVE_ANY_VEHICLE
 constexpr uint64_t kRvaTaskEveryoneLeaveVehicle = 0x044C4DD0ULL; // TASK::TASK_EVERYONE_LEAVE_VEHICLE
+constexpr uint64_t kRvaWarpPedOutOfVehicle = 0x04BFAA50ULL;      // PED::_WARP_PED_OUT_OF_VEHICLE
+constexpr uint64_t kRvaTaskClimbOutOfVehicle = 0x04BF9D30ULL;    // TASK::_TASK_CLIMB_OUT_OF_VEHICLE
+constexpr uint64_t kRvaClearPedTasksImm = 0x044BD5C0ULL;         // TASK::CLEAR_PED_TASKS_IMMEDIATELY
+constexpr uint64_t kRvaSetVehicleFixed = 0x04A93300ULL;          // VEHICLE::SET_VEHICLE_FIXED
 
 // Exact 1.0.2.1 native call frame layout (verified from VISE core_dll.cpp).
 struct GameNativeCallCtx {
@@ -33,15 +38,61 @@ struct GameNativeCallCtx {
 
 using GameNativeHandlerFn = void(GameNativeCallCtx*);
 
+enum class HookKind : uint8_t {
+    TaskLeaveVehicle = 0,
+    TaskLeaveAnyVehicle = 1,
+    TaskEveryoneLeaveVehicle = 2,
+    WarpPedOutOfVehicle = 3,
+    TaskClimbOutOfVehicle = 4,
+    ClearPedTasksImm = 5,
+    SetVehicleFixed = 6
+};
+
+const char* HookKindName(HookKind kind) noexcept {
+    switch (kind) {
+    case HookKind::TaskLeaveVehicle: return "TASK_LEAVE_VEHICLE";
+    case HookKind::TaskLeaveAnyVehicle: return "TASK_LEAVE_ANY_VEHICLE";
+    case HookKind::TaskEveryoneLeaveVehicle: return "TASK_EVERYONE_LEAVE_VEHICLE";
+    case HookKind::WarpPedOutOfVehicle: return "WARP_PED_OUT_OF_VEHICLE";
+    case HookKind::TaskClimbOutOfVehicle: return "TASK_CLIMB_OUT_OF_VEHICLE";
+    case HookKind::ClearPedTasksImm: return "CLEAR_PED_TASKS_IMMEDIATELY";
+    case HookKind::SetVehicleFixed: return "SET_VEHICLE_FIXED";
+    default: return "UNKNOWN";
+    }
+}
+
+struct TraceEvent {
+    HookKind kind = HookKind::TaskLeaveVehicle;
+    uint8_t blocked = 0;
+    int32_t argCount = 0;
+    uint64_t a0 = 0;
+    uint64_t a1 = 0;
+    uint64_t a2 = 0;
+    uint64_t a3 = 0;
+};
+
+constexpr std::size_t kTraceRingSize = 64;
+std::array<TraceEvent, kTraceRingSize> g_traceRing{};
+std::atomic<uint32_t> g_traceWriteIdx{0};
+uint32_t g_traceReadIdx = 0;
+
 vise::Host g_host(nullptr);
 vise_handle_t g_tickHandle{};
 vise_handle_t g_hookLeaveVeh{};
 vise_handle_t g_hookLeaveAnyVeh{};
 vise_handle_t g_hookEveryoneLeaveVeh{};
+vise_handle_t g_hookWarpOut{};
+vise_handle_t g_hookClimbOut{};
+vise_handle_t g_hookClearTasksImm{};
+vise_handle_t g_hookSetVehFixed{};
 
 GameNativeHandlerFn* g_origTaskLeaveVehicle = nullptr;
 GameNativeHandlerFn* g_origTaskLeaveAnyVehicle = nullptr;
 GameNativeHandlerFn* g_origTaskEveryoneLeaveVehicle = nullptr;
+GameNativeHandlerFn* g_origWarpPedOutOfVehicle = nullptr;
+GameNativeHandlerFn* g_origTaskClimbOutOfVehicle = nullptr;
+GameNativeHandlerFn* g_origClearPedTasksImm = nullptr;
+GameNativeHandlerFn* g_origSetVehicleFixed = nullptr;
 
 // Lock-free state shared between OnScriptTick and native hook detours.
 std::atomic<bool> g_pluginActive{false};
@@ -50,17 +101,20 @@ std::atomic<bool> g_onlyWhenInsideVehicle{true};
 std::atomic<bool> g_autoEnterEnabled{false};
 std::atomic<bool> g_debugLogEnabled{false};
 std::atomic<bool> g_isMissionActive{false};
+std::atomic<bool> g_selfCallingNative{false};
 
 std::atomic<uint64_t> g_playerPedLo{0};
 std::atomic<uint64_t> g_playerPedHi{0};
 std::atomic<uint64_t> g_playerVehLo{0};
 std::atomic<uint64_t> g_playerVehHi{0};
 
-// When an NPC (e.g., Scooter Bros delivery driver) exits a vehicle via TASK_LEAVE_VEHICLE,
-// record that vehicle so AutoEnterVehicleOnCall can warp Jason into it once the seat is free.
+// Newly delivered vehicle candidates for AutoEnterVehicleOnCall.
 std::atomic<uint64_t> g_pendingAutoEnterVehLo{0};
 std::atomic<uint64_t> g_pendingAutoEnterVehHi{0};
-std::atomic<uint32_t> g_blockedExitCount{0};
+vise::NativeHandle g_lastSeenPlayerLastVeh{};
+
+double g_slowPollAccum = 0.0;
+bool g_loggedPlayerHandlesOnce = false;
 
 std::filesystem::path GetOwnModuleDirectory() {
     HMODULE selfModule = nullptr;
@@ -74,6 +128,27 @@ std::filesystem::path GetOwnModuleDirectory() {
         }
     }
     return std::filesystem::current_path();
+}
+
+std::string FormatHex64(uint64_t value) {
+    std::ostringstream oss;
+    oss << "0x" << std::uppercase << std::hex << std::setw(16) << std::setfill('0') << value;
+    return oss.str();
+}
+
+void RecordTrace(HookKind kind, const GameNativeCallCtx* ctx, bool blocked) noexcept {
+    if (!g_debugLogEnabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uint32_t slot = g_traceWriteIdx.fetch_add(1, std::memory_order_acq_rel) % kTraceRingSize;
+    auto& ev = g_traceRing[slot];
+    ev.kind = kind;
+    ev.blocked = blocked ? 1 : 0;
+    ev.argCount = ctx ? ctx->arg_count : 0;
+    ev.a0 = (ctx && ctx->args && ctx->arg_count >= 1) ? ctx->args[0] : 0;
+    ev.a1 = (ctx && ctx->args && ctx->arg_count >= 2) ? ctx->args[1] : 0;
+    ev.a2 = (ctx && ctx->args && ctx->arg_count >= 3) ? ctx->args[2] : 0;
+    ev.a3 = (ctx && ctx->args && ctx->arg_count >= 4) ? ctx->args[3] : 0;
 }
 
 bool MatchesPlayerPed(uint64_t lo, uint64_t hi) noexcept {
@@ -109,28 +184,44 @@ bool ShouldBlockScriptedExitForPlayer() noexcept {
     return true;
 }
 
-// Detour for TASK::TASK_LEAVE_VEHICLE(Ped 16B, Vehicle 16B, int flags)
+bool IsTargetPlayerOrSequenceOnPlayerVeh(const GameNativeCallCtx* ctx) noexcept {
+    if (!ctx || !ctx->args || ctx->arg_count < 2) {
+        return false;
+    }
+    const uint64_t pedLo = ctx->args[0];
+    const uint64_t pedHi = ctx->args[1];
+    if (MatchesPlayerPed(pedLo, pedHi)) {
+        return true;
+    }
+    // In RAGE task sequences (OPEN_SEQUENCE_TASK), ped is {0, 0} and args[2..3] is the target vehicle.
+    if (pedLo == 0 && pedHi == 0 && ctx->arg_count >= 4 && MatchesPlayerVehicle(ctx->args[2], ctx->args[3])) {
+        return true;
+    }
+    return false;
+}
+
+// 1. TASK::TASK_LEAVE_VEHICLE(Ped 16B, Vehicle 16B, int flags)
 void DetourTaskLeaveVehicle(GameNativeCallCtx* ctx) {
-    if (ctx && ctx->args && ctx->arg_count >= 2) {
+    if (IsTargetPlayerOrSequenceOnPlayerVeh(ctx) && ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::TaskLeaveVehicle, ctx, true);
+        return;
+    }
+
+    RecordTrace(HookKind::TaskLeaveVehicle, ctx, false);
+
+    // If an NPC (e.g., Scooter Bros driver) exits a vehicle, queue it for AutoEnterVehicleOnCall.
+    if (ctx && ctx->args && ctx->arg_count >= 4 &&
+        g_pluginActive.load(std::memory_order_acquire) &&
+        g_autoEnterEnabled.load(std::memory_order_relaxed) &&
+        !g_isMissionActive.load(std::memory_order_relaxed)) {
         const uint64_t pedLo = ctx->args[0];
         const uint64_t pedHi = ctx->args[1];
-
-        if (MatchesPlayerPed(pedLo, pedHi)) {
-            if (ShouldBlockScriptedExitForPlayer()) {
-                g_blockedExitCount.fetch_add(1, std::memory_order_relaxed);
-                return;
-            }
-        } else if (g_pluginActive.load(std::memory_order_acquire) &&
-                   g_autoEnterEnabled.load(std::memory_order_relaxed) &&
-                   !g_isMissionActive.load(std::memory_order_relaxed) &&
-                   ctx->arg_count >= 4) {
-            // An NPC script-exited a vehicle (e.g., Scooter Bros delivery driver stepping out).
-            const uint64_t vehLo = ctx->args[2];
-            const uint64_t vehHi = ctx->args[3];
-            if ((vehLo != 0 || vehHi != 0) && !MatchesPlayerVehicle(vehLo, vehHi)) {
-                g_pendingAutoEnterVehLo.store(vehLo, std::memory_order_release);
-                g_pendingAutoEnterVehHi.store(vehHi, std::memory_order_release);
-            }
+        const uint64_t vehLo = ctx->args[2];
+        const uint64_t vehHi = ctx->args[3];
+        if ((pedLo != 0 || pedHi != 0) && !MatchesPlayerPed(pedLo, pedHi) &&
+            (vehLo != 0 || vehHi != 0) && !MatchesPlayerVehicle(vehLo, vehHi)) {
+            g_pendingAutoEnterVehLo.store(vehLo, std::memory_order_release);
+            g_pendingAutoEnterVehHi.store(vehHi, std::memory_order_release);
         }
     }
 
@@ -139,35 +230,112 @@ void DetourTaskLeaveVehicle(GameNativeCallCtx* ctx) {
     }
 }
 
-// Detour for TASK::TASK_LEAVE_ANY_VEHICLE(Ped 16B, ...)
+// 2. TASK::TASK_LEAVE_ANY_VEHICLE(Ped 16B, ...)
 void DetourTaskLeaveAnyVehicle(GameNativeCallCtx* ctx) {
-    if (ctx && ctx->args && ctx->arg_count >= 2) {
-        if (MatchesPlayerPed(ctx->args[0], ctx->args[1]) && ShouldBlockScriptedExitForPlayer()) {
-            g_blockedExitCount.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
+    if (ctx && ctx->args && ctx->arg_count >= 2 &&
+        MatchesPlayerPed(ctx->args[0], ctx->args[1]) &&
+        ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::TaskLeaveAnyVehicle, ctx, true);
+        return;
     }
 
+    RecordTrace(HookKind::TaskLeaveAnyVehicle, ctx, false);
     if (g_origTaskLeaveAnyVehicle) {
         g_origTaskLeaveAnyVehicle(ctx);
     }
 }
 
-// Detour for TASK::TASK_EVERYONE_LEAVE_VEHICLE(Vehicle 16B)
+// 3. TASK::TASK_EVERYONE_LEAVE_VEHICLE(Vehicle 16B)
 void DetourTaskEveryoneLeaveVehicle(GameNativeCallCtx* ctx) {
-    if (ctx && ctx->args && ctx->arg_count >= 2) {
-        if (MatchesPlayerVehicle(ctx->args[0], ctx->args[1]) && ShouldBlockScriptedExitForPlayer()) {
-            g_blockedExitCount.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
+    if (ctx && ctx->args && ctx->arg_count >= 2 &&
+        MatchesPlayerVehicle(ctx->args[0], ctx->args[1]) &&
+        ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::TaskEveryoneLeaveVehicle, ctx, true);
+        return;
     }
 
+    RecordTrace(HookKind::TaskEveryoneLeaveVehicle, ctx, false);
     if (g_origTaskEveryoneLeaveVehicle) {
         g_origTaskEveryoneLeaveVehicle(ctx);
     }
 }
 
-void VISE_CALL OnScriptTick(void* /*user*/, double /*dtSeconds*/) {
+// 4. PED::_WARP_PED_OUT_OF_VEHICLE(Ped 16B, ...)
+void DetourWarpPedOutOfVehicle(GameNativeCallCtx* ctx) {
+    if (ctx && ctx->args && ctx->arg_count >= 2 &&
+        MatchesPlayerPed(ctx->args[0], ctx->args[1]) &&
+        ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::WarpPedOutOfVehicle, ctx, true);
+        return;
+    }
+
+    RecordTrace(HookKind::WarpPedOutOfVehicle, ctx, false);
+    if (g_origWarpPedOutOfVehicle) {
+        g_origWarpPedOutOfVehicle(ctx);
+    }
+}
+
+// 5. TASK::_TASK_CLIMB_OUT_OF_VEHICLE(Ped 16B, ...)
+void DetourTaskClimbOutOfVehicle(GameNativeCallCtx* ctx) {
+    if (IsTargetPlayerOrSequenceOnPlayerVeh(ctx) && ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::TaskClimbOutOfVehicle, ctx, true);
+        return;
+    }
+
+    RecordTrace(HookKind::TaskClimbOutOfVehicle, ctx, false);
+    if (g_origTaskClimbOutOfVehicle) {
+        g_origTaskClimbOutOfVehicle(ctx);
+    }
+}
+
+// 6. TASK::CLEAR_PED_TASKS_IMMEDIATELY(Ped 16B, BOOL, BOOL)
+// In RAGE, scripts often call CLEAR_PED_TASKS_IMMEDIATELY on a seated ped to force them out.
+void DetourClearPedTasksImm(GameNativeCallCtx* ctx) {
+    if (!g_selfCallingNative.load(std::memory_order_relaxed) &&
+        ctx && ctx->args && ctx->arg_count >= 2 &&
+        MatchesPlayerPed(ctx->args[0], ctx->args[1]) &&
+        PlayerIsInsideAnyVehicle() &&
+        ShouldBlockScriptedExitForPlayer()) {
+        RecordTrace(HookKind::ClearPedTasksImm, ctx, true);
+        return;
+    }
+
+    if (ctx && ctx->args && ctx->arg_count >= 2 && MatchesPlayerPed(ctx->args[0], ctx->args[1])) {
+        RecordTrace(HookKind::ClearPedTasksImm, ctx, false);
+    }
+
+    if (g_origClearPedTasksImm) {
+        g_origClearPedTasksImm(ctx);
+    }
+}
+
+// 7. Read-only observer for VEHICLE::SET_VEHICLE_FIXED (helps confirm repair calls in DebugLog).
+void DetourSetVehicleFixed(GameNativeCallCtx* ctx) {
+    RecordTrace(HookKind::SetVehicleFixed, ctx, false);
+    if (g_origSetVehicleFixed) {
+        g_origSetVehicleFixed(ctx);
+    }
+}
+
+void FlushTraceRing() {
+    const uint32_t writeIdx = g_traceWriteIdx.load(std::memory_order_acquire);
+    while (g_traceReadIdx != writeIdx) {
+        const auto& ev = g_traceRing[g_traceReadIdx % kTraceRingSize];
+        ++g_traceReadIdx;
+
+        std::ostringstream oss;
+        oss << "[HOOK] " << HookKindName(ev.kind)
+            << " blocked=" << static_cast<int>(ev.blocked)
+            << " argc=" << ev.argCount
+            << " a0=" << FormatHex64(ev.a0)
+            << " a1=" << FormatHex64(ev.a1)
+            << " a2=" << FormatHex64(ev.a2)
+            << " a3=" << FormatHex64(ev.a3);
+        bsb::Logger::Instance().Debug(oss.str());
+    }
+}
+
+void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     if (!g_pluginActive.load(std::memory_order_acquire) || !g_host) {
         return;
     }
@@ -185,20 +353,40 @@ void VISE_CALL OnScriptTick(void* /*user*/, double /*dtSeconds*/) {
     g_playerVehLo.store(currentVeh.valid() ? currentVeh.handle().lo : 0ULL, std::memory_order_release);
     g_playerVehHi.store(currentVeh.valid() ? currentVeh.handle().hi : 0ULL, std::memory_order_release);
 
+    // Throttle slower checks (mission status, log flush, last-vehicle delivery watch) to 4 Hz for zero FPS impact.
+    const double dt = (dtSeconds > 0.0 && dtSeconds < 1.0) ? dtSeconds : 0.016;
+    g_slowPollAccum += dt;
+    if (g_slowPollAccum < 0.25) {
+        return;
+    }
+    g_slowPollAccum = 0.0;
+
+    if (g_debugLogEnabled.load(std::memory_order_relaxed)) {
+        if (!g_loggedPlayerHandlesOnce) {
+            g_loggedPlayerHandlesOnce = true;
+            bsb::Logger::Instance().Debug(
+                "Player ped handle: lo=" + FormatHex64(ped.lo) + " hi=" + FormatHex64(ped.hi));
+        }
+        FlushTraceRing();
+    }
+
     const bool missionActive = vise::story::is_mission_active(g_host).value_or(false);
     g_isMissionActive.store(missionActive, std::memory_order_relaxed);
 
-    // Log any blocked scripted exits from the safe script tick thread.
-    const uint32_t blocked = g_blockedExitCount.exchange(0, std::memory_order_relaxed);
-    if (blocked > 0 && g_debugLogEnabled.load(std::memory_order_relaxed)) {
-        const std::string msg = "Blocked " + std::to_string(blocked) + " scripted TASK_LEAVE_VEHICLE call(s) on player.";
-        bsb::Logger::Instance().Info(msg);
-        g_host.log(VISE_LOG_INFO, "BetterScooterBros: " + msg);
-    }
-
-    // Feature 1: If AutoEnterVehicleOnCall is enabled and a delivery NPC just exited a nearby vehicle,
-    // warp Jason into the newly delivered vehicle once its driver seat is free.
+    // Feature 1: AutoEnterVehicleOnCall
     if (g_autoEnterEnabled.load(std::memory_order_relaxed) && !missionActive) {
+        // Path A: Check if PLAYER::GET_PLAYERS_LAST_VEHICLE switched to a brand-new vehicle handle while player isn't in it.
+        const auto lastVehHandle = inv.call<vise::NativeHandle>(vise::natives::PLAYER::GET_PLAYERS_LAST_VEHICLE);
+        if (lastVehHandle.valid() && lastVehHandle != g_lastSeenPlayerLastVeh) {
+            const bool hadPrevious = g_lastSeenPlayerLastVeh.valid();
+            g_lastSeenPlayerLastVeh = lastVehHandle;
+            if (hadPrevious && (!currentVeh.valid() || currentVeh.handle() != lastVehHandle)) {
+                g_pendingAutoEnterVehLo.store(lastVehHandle.lo, std::memory_order_release);
+                g_pendingAutoEnterVehHi.store(lastVehHandle.hi, std::memory_order_release);
+            }
+        }
+
+        // Path B: Warp into queued vehicle (from NPC TASK_LEAVE_VEHICLE or new last-vehicle) once driver seat is free.
         const uint64_t pendingLo = g_pendingAutoEnterVehLo.load(std::memory_order_acquire);
         const uint64_t pendingHi = g_pendingAutoEnterVehHi.load(std::memory_order_acquire);
         if (pendingLo != 0 || pendingHi != 0) {
@@ -207,32 +395,35 @@ void VISE_CALL OnScriptTick(void* /*user*/, double /*dtSeconds*/) {
             if (!targetVeh.exists()) {
                 g_pendingAutoEnterVehLo.store(0, std::memory_order_release);
                 g_pendingAutoEnterVehHi.store(0, std::memory_order_release);
-            } else {
-                const bool seatFree = inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_SEAT_FREE, targetHandle, -1);
-                if (seatFree) {
-                    const vise::Vec3 pPos = player.coords();
-                    const vise::Vec3 vPos = targetVeh.coords();
-                    const float dx = pPos.x - vPos.x;
-                    const float dy = pPos.y - vPos.y;
-                    const float dz = pPos.z - vPos.z;
-                    const float distSq = dx * dx + dy * dy + dz * dz;
-
-                    // Only auto-enter vehicles delivered within 60m of Jason.
-                    if (distSq <= 60.0f * 60.0f) {
-                        vise::game::Task::clear_ped_tasks(inv, ped, false);
-                        player.warp_into_vehicle(targetVeh, -1);
-                        bsb::Logger::Instance().Info("AutoEnterVehicleOnCall: warped Jason into delivered vehicle.");
-                        if (g_debugLogEnabled.load(std::memory_order_relaxed)) {
-                            g_host.log(VISE_LOG_INFO, "BetterScooterBros: Warped Jason into delivered vehicle.");
-                        }
-                    }
-
-                    g_pendingAutoEnterVehLo.store(0, std::memory_order_release);
-                    g_pendingAutoEnterVehHi.store(0, std::memory_order_release);
+            } else if (inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_SEAT_FREE, targetHandle, -1)) {
+                const vise::Vec3 pPos = player.coords();
+                const vise::Vec3 vPos = targetVeh.coords();
+                const float dx = pPos.x - vPos.x;
+                const float dy = pPos.y - vPos.y;
+                const float dz = pPos.z - vPos.z;
+                if (dx * dx + dy * dy + dz * dz <= 80.0f * 80.0f) {
+                    g_selfCallingNative.store(true, std::memory_order_relaxed);
+                    vise::game::Task::clear_ped_tasks(inv, ped, false);
+                    player.warp_into_vehicle(targetVeh, -1);
+                    g_selfCallingNative.store(false, std::memory_order_relaxed);
+                    bsb::Logger::Instance().Info("AutoEnterVehicleOnCall: warped Jason into delivered vehicle.");
                 }
+                g_pendingAutoEnterVehLo.store(0, std::memory_order_release);
+                g_pendingAutoEnterVehHi.store(0, std::memory_order_release);
             }
         }
     }
+}
+
+void RegisterHookLogged(
+    const vise::Host& api,
+    const char* name,
+    uint64_t rva,
+    GameNativeHandlerFn* detour,
+    GameNativeHandlerFn** original,
+    vise_handle_t* outHandle) {
+    const auto st = api.register_hook(rva, detour, original, outHandle);
+    bsb::Logger::Instance().Info(std::string("Hook ") + name + " status=" + std::to_string(st));
 }
 
 } // namespace
@@ -240,7 +431,7 @@ void VISE_CALL OnScriptTick(void* /*user*/, double /*dtSeconds*/) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     const auto moduleDir = GetOwnModuleDirectory();
     bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.3.0-dev (VISE Native Hooks) entry called.");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.3.1-dev (Full Exit-Native Hooks) entry called.");
 
     if (!host || !info) {
         bsb::Logger::Instance().Error("Null host or info pointer passed to VISE_PLUGIN_ENTRY.");
@@ -252,7 +443,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         std::to_string(host->abi_minor) + " (vtable size=" + std::to_string(host->size) + ").");
 
     if (host->abi_major != VISE_ABI_MAJOR) {
-        bsb::Logger::Instance().Error("Unsupported VISE ABI major version.");
         return VISE_ERR_ABI_MISMATCH;
     }
 
@@ -273,7 +463,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name = vise::view("Better Scooter Bros");
-    info->version = vise::view("0.3.0-dev");
+    info->version = vise::view("0.3.1-dev");
     info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
@@ -290,18 +480,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         return st;
     }
 
-    const auto st1 = api.register_hook(kRvaTaskLeaveVehicle, &DetourTaskLeaveVehicle, &g_origTaskLeaveVehicle, &g_hookLeaveVeh);
-    bsb::Logger::Instance().Info("Hook TASK::TASK_LEAVE_VEHICLE (0x044C74A0) status=" + std::to_string(st1));
-
-    const auto st2 = api.register_hook(kRvaTaskLeaveAnyVehicle, &DetourTaskLeaveAnyVehicle, &g_origTaskLeaveAnyVehicle, &g_hookLeaveAnyVeh);
-    bsb::Logger::Instance().Info("Hook TASK::TASK_LEAVE_ANY_VEHICLE (0x044C7440) status=" + std::to_string(st2));
-
-    const auto st3 = api.register_hook(kRvaTaskEveryoneLeaveVehicle, &DetourTaskEveryoneLeaveVehicle, &g_origTaskEveryoneLeaveVehicle, &g_hookEveryoneLeaveVeh);
-    bsb::Logger::Instance().Info("Hook TASK::TASK_EVERYONE_LEAVE_VEHICLE (0x044C4DD0) status=" + std::to_string(st3));
+    RegisterHookLogged(api, "TASK::TASK_LEAVE_VEHICLE", kRvaTaskLeaveVehicle, &DetourTaskLeaveVehicle, &g_origTaskLeaveVehicle, &g_hookLeaveVeh);
+    RegisterHookLogged(api, "TASK::TASK_LEAVE_ANY_VEHICLE", kRvaTaskLeaveAnyVehicle, &DetourTaskLeaveAnyVehicle, &g_origTaskLeaveAnyVehicle, &g_hookLeaveAnyVeh);
+    RegisterHookLogged(api, "TASK::TASK_EVERYONE_LEAVE_VEHICLE", kRvaTaskEveryoneLeaveVehicle, &DetourTaskEveryoneLeaveVehicle, &g_origTaskEveryoneLeaveVehicle, &g_hookEveryoneLeaveVeh);
+    RegisterHookLogged(api, "PED::_WARP_PED_OUT_OF_VEHICLE", kRvaWarpPedOutOfVehicle, &DetourWarpPedOutOfVehicle, &g_origWarpPedOutOfVehicle, &g_hookWarpOut);
+    RegisterHookLogged(api, "TASK::_TASK_CLIMB_OUT_OF_VEHICLE", kRvaTaskClimbOutOfVehicle, &DetourTaskClimbOutOfVehicle, &g_origTaskClimbOutOfVehicle, &g_hookClimbOut);
+    RegisterHookLogged(api, "TASK::CLEAR_PED_TASKS_IMMEDIATELY", kRvaClearPedTasksImm, &DetourClearPedTasksImm, &g_origClearPedTasksImm, &g_hookClearTasksImm);
+    RegisterHookLogged(api, "VEHICLE::SET_VEHICLE_FIXED", kRvaSetVehicleFixed, &DetourSetVehicleFixed, &g_origSetVehicleFixed, &g_hookSetVehFixed);
 
     g_host = api;
     g_pluginActive.store(true, std::memory_order_release);
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.3.0-dev loaded (native TASK_LEAVE hooks active).");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.3.1-dev loaded.");
     return VISE_OK;
 }
 
@@ -314,9 +503,13 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     (void)g_host.unregister_hook(g_hookLeaveVeh);
     (void)g_host.unregister_hook(g_hookLeaveAnyVeh);
     (void)g_host.unregister_hook(g_hookEveryoneLeaveVeh);
+    (void)g_host.unregister_hook(g_hookWarpOut);
+    (void)g_host.unregister_hook(g_hookClimbOut);
+    (void)g_host.unregister_hook(g_hookClearTasksImm);
+    (void)g_host.unregister_hook(g_hookSetVehFixed);
     (void)g_host.unregister_tick(g_tickHandle);
 
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.3.0-dev unloaded.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.3.1-dev unloaded.");
     g_host = vise::Host(nullptr);
 
     bsb::Logger::Instance().Info("Better Scooter Bros shut down cleanly.");
