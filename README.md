@@ -1,6 +1,6 @@
 # Better Scooter Bros (Sixth Title Quality-of-Life Mod)
 
-A lightweight, customizable quality-of-life mod for the sixth title (`1.0.2.1`) on **Windows** and **Linux (PengVIn)** that keeps the player inside their vehicle when calling Scooter Bros to fix a car, and optionally puts them straight into the driver's seat when calling Scooter Bros to deliver a new car — while leaving normal exits and Scooter Bros' own scooter completely intact.
+A lightweight, customizable quality-of-life mod for the sixth title (`1.0.2.1`) on **Windows** and **Linux (PengVIn)** that keeps the player inside their vehicle when calling Scooter Bros to fix a car, and optionally puts them straight into the driver's seat when calling Scooter Bros to deliver a new car.
 
 Available in **three editions**:
 - **`libbetter_scooter_bros.so`** — Native Linux **PengVIn** edition (requires **PengVIn** `ABI 1.6+`, live in-game settings & toggle hotkey).
@@ -10,15 +10,15 @@ Available in **three editions**:
 ## Features
 - **Option 1 — `StayInVehicleDuringRepair`** (`true`): Fixing a car with Scooter Bros does not force the player out onto the sidewalk — works on every vehicle type.
 - **Option 2 — `AutoEnterVehicleOnCall`** (`true`): Calling Scooter Bros to deliver a new car automatically puts the player into the newly delivered vehicle's driver seat (without touching Scooter Bros' scooter).
-  - **Linux (PengVIn):** Can be toggled live anytime in **Pause → Settings → PengVIn → Mods → Better Scooter Bros**, or via the rebindable **`Ctrl+F8`** hotkey (with corner toast feedback).
+  - **Linux :** Can be toggled live anytime in **Pause → Settings → PengVIn → Mods → Better Scooter Bros**, or via the rebindable **`Ctrl+F8`** hotkey (with corner toast feedback).
   - **Windows:** Configurable via `BetterScooterBros.ini` or the Installer GUI.
 - **`OnlyWhenInsideVehicle`** (`true`): Controls whether Option 1 stay-in-vehicle behavior applies only when the player is already seated in a vehicle.
 
 ---
 
-## Download & Installation (Linux — PengVIn)
+## Download & Installation (Linux)
 
-Requires **PengVIn** with native mod ABI `1.6+`.
+Requires native mod ABI `1.6+`.
 
 ### Option A: Prebuilt Release Package (Recommended)
 1. Download `BetterScooterBros-vX.Y.Z-Linux-PengVIn-x64.tar.gz` from [GitHub Releases](https://github.com/Aijul/better-scooter-bros/releases).
