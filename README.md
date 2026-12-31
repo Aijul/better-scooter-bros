@@ -20,7 +20,7 @@ Available in **four editions**:
 
 ## Download & Installation (Linux — Universal x64)
 
-Works on **any native Linux x86-64 runner** that maps the `1.0.2.1` title image into process memory — **no PengVIn, no VISE, no ABI dependency**.
+Works on **any native Linux x86-64 runner** that maps the `1.0.2.1` title image into process memory.
 
 1. Download `BetterScooterBros-vX.Y.Z-Linux-Universal-x64.tar.gz` (or standalone `libbetter_scooter_bros_universal.so`) from [GitHub Releases](https://github.com/Aijul/better-scooter-bros/releases) and extract it anywhere (e.g. `~/mods/better-scooter-bros/`).
 2. Preload the `.so` when launching your Linux runner (or load it via any generic `.so` loader):
