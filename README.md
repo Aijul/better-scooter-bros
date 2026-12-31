@@ -3,9 +3,9 @@
 A lightweight, customizable C++20 VISE `.asi` quality-of-life mod for the sixth title (`1.0.2.1`) that keeps player inside his vehicle when calling Scooter Bros to fix his car, and optionally puts him straight into the driver's seat when calling Scooter Bros to deliver a new car — while leaving normal exits, story missions, and Scooter Bros interactions completely intact.
 
 ## Features (Configurable via `BetterScooterBros.ini` or the Installer GUI)
-- **`StayInVehicleDuringRepair`** (`true`): Fixing a car with Scooter Bros does not force Jason out onto the sidewalk — works on every vehicle type.
-- **`AutoEnterVehicleOnCall`** (`true`): Calling Scooter Bros to deliver a new car automatically puts Jason into the newly delivered vehicle's driver seat (without touching Scooter Bros' scooter).
-- **`OnlyWhenInsideVehicle`** (`true`): Controls whether stay-in-vehicle behavior applies only when Jason is already seated in a vehicle.
+- **`StayInVehicleDuringRepair`** (`true`): Fixing a car with Scooter Bros does not force player out onto the sidewalk — works on every vehicle type.
+- **`AutoEnterVehicleOnCall`** (`true`): Calling Scooter Bros to deliver a new car automatically puts player into the newly delivered vehicle's driver seat (without touching Scooter Bros' scooter).
+- **`OnlyWhenInsideVehicle`** (`true`): Controls whether stay-in-vehicle behavior applies only when player is already seated in a vehicle.
 
 ## Requirements
 - **VISE (VI Script Extender)** (`ABI 1.6+`)
