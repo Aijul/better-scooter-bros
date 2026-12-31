@@ -1,0 +1,15 @@
+[package]
+name = "better-scooter-bros"
+version = "0.7.0"
+edition = "2024"
+description = "Native Linux PengVIn mod keeping the player in their vehicle during Scooter Bros repairs and optionally auto-entering delivered cars."
+license = "MIT"
+
+[lib]
+name = "better_scooter_bros"
+crate-type = ["cdylib"]
+
+[dependencies]
+pengvin-mod = { path = "vendor/pengvin-mod" }
+
+[workspace]

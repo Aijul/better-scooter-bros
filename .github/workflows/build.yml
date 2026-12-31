@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       build_linux:
-        description: 'Run Linux MinGW-w64 cross-build (currently on hold)'
+        description: 'Run Linux MinGW-w64 cross-build (Windows binaries on Linux)'
         type: boolean
         default: false
 
@@ -52,8 +52,49 @@ jobs:
           name: BetterScooterBros-Windows-x64-DLL-Standalone
           path: dist/dll-standalone/
 
+  build-linux-pengvin:
+    name: Linux Native (PengVIn x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run unit tests
+        run: cargo test --locked --manifest-path pengvin/Cargo.toml
+
+      - name: Run clippy
+        run: cargo clippy --locked --manifest-path pengvin/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build Release (.so)
+        run: cargo build --release --locked --manifest-path pengvin/Cargo.toml
+
+      - name: Verify exported PengVIn entry symbol
+        run: |
+          SO=pengvin/target/release/libbetter_scooter_bros.so
+          nm -D --defined-only "$SO" | grep -q " T pengvin_mod_entry$"
+
+      - name: Stage PengVIn mod package
+        run: |
+          mkdir -p dist/pengvin/better-scooter-bros
+          cp pengvin/target/release/libbetter_scooter_bros.so \
+             pengvin/mod.toml \
+             pengvin/icon.svg \
+             pengvin/README.md \
+             dist/pengvin/better-scooter-bros/
+
+      - name: Upload Linux PengVIn artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterScooterBros-Linux-PengVIn-x64
+          path: dist/pengvin/
+
   build-linux-mingw:
-    name: Linux Cross-Build (On Hold - Manual Only)
+    name: Linux MinGW Cross-Build (Manual Only)
     if: github.event_name == 'workflow_dispatch' && inputs.build_linux == true
     runs-on: ubuntu-latest
     steps:

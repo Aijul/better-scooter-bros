@@ -1,0 +1,7 @@
+name = "Better Scooter Bros"
+version = "0.7.0"
+abi = "1.6"
+author = "Aijul"
+description = "Keeps you inside your vehicle when Scooter Bros repairs it, and optionally warps you straight into newly delivered cars."
+library = "libbetter_scooter_bros.so"
+enabled = false

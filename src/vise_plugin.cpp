@@ -406,7 +406,7 @@ void RegisterHookLogged(
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_pluginsDir = ResolvePluginsDirectory();
     bsb::Logger::Instance().Initialize(g_pluginsDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.6.0 initializing...");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.7.0 initializing...");
 
     if (!host || !info) return VISE_ERR_INVALID_ARG;
     if (host->abi_major != VISE_ABI_MAJOR) return VISE_ERR_ABI_MISMATCH;
@@ -425,7 +425,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name = vise::view("Better Scooter Bros");
-    info->version = vise::view("0.6.0");
+    info->version = vise::view("0.7.0");
     info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
@@ -452,7 +452,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     g_host = api;
     g_pluginActive.store(true, std::memory_order_release);
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.6.0 loaded.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.7.0 loaded.");
     return VISE_OK;
 }
 
@@ -467,7 +467,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         }
     }
     (void)g_host.unregister_tick(g_tickHandle);
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.6.0 unloaded.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.7.0 unloaded.");
     g_host = vise::Host(nullptr);
 
     bsb::Logger::Instance().Info("Better Scooter Bros shut down cleanly.");
