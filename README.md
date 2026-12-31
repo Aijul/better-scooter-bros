@@ -1,6 +1,6 @@
 # Better Scooter Bros (Sixth Title Quality-of-Life Mod)
 
-A lightweight, customizable quality-of-life mod for the sixth title (`1.0.2.1`) on **Windows** and **Linux (PengVIn)** that keeps the player inside their vehicle when calling Scooter Bros to fix a car, and optionally puts them straight into the driver's seat when calling Scooter Bros to deliver a new car.
+A lightweight, customizable quality-of-life mod for the sixth title (`1.0.2.1`) on **Windows** and **Linux** that keeps the player inside their vehicle when calling Scooter Bros to fix a car, and optionally puts them straight into the driver's seat when calling Scooter Bros to deliver a new car.
 
 Available in **three editions**:
 - **`libbetter_scooter_bros.so`** — Native Linux **PengVIn** edition (requires **PengVIn** `ABI 1.6+`, live in-game settings & toggle hotkey).
