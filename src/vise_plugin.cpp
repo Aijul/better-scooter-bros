@@ -247,7 +247,9 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
 
     const auto currentVeh = player.current_vehicle(false);
     const auto lastVeh = player.current_vehicle(true);
-    const bool isSitting = inv.call<bool>(vise::natives::PED::IS_PED_SITTING_IN_ANY_VEHICLE, ped);
+    const bool isDrivingCurrent =
+        currentVeh.valid() &&
+        (inv.call<vise::NativeHandle>(vise::natives::VEHICLE::GET_PED_IN_VEHICLE_SEAT, currentVeh.handle(), -1) == ped);
 
     const bool scriptRunning = IsScriptHashActive(inv, cfg.scooterBrosScriptHash, cfg.debugLog);
 
@@ -276,8 +278,9 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
         }
     }
 
-    // Update tracked vehicle whenever player is actually seated inside ANY vehicle.
-    if (isSitting && currentVeh.valid()) {
+    // Update tracked vehicle whenever player is inside ANY vehicle.
+    // If serviceActive is true, also verify Jason is still in the driver seat via verified GET_PED_IN_VEHICLE_SEAT.
+    if (currentVeh.valid() && (!serviceActive || isDrivingCurrent)) {
         g_trackedVehicle = currentVeh.handle();
         g_wasSeatedInVehicle = true;
         return;
@@ -318,7 +321,7 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     const auto moduleDir = GetOwnModuleDirectory();
     bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.4-dev (VISE SDK) entry called.");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.5-dev (VISE SDK) entry called.");
 
     if (!host || !info) {
         bsb::Logger::Instance().Error("Null host or info pointer passed to VISE_PLUGIN_ENTRY.");
@@ -350,7 +353,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name = vise::view("Better Scooter Bros");
-    info->version = vise::view("0.2.4-dev");
+    info->version = vise::view("0.2.5-dev");
     info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
@@ -367,7 +370,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     }
 
     g_host = api;
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.4-dev loaded via VISE C++ SDK.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.5-dev loaded via VISE C++ SDK.");
     bsb::Logger::Instance().Info("VISE script_tick registered successfully.");
     return VISE_OK;
 }
@@ -378,7 +381,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     }
 
     if (g_host.unregister_tick(g_tickHandle) == VISE_OK) {
-        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.4-dev unloaded.");
+        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.5-dev unloaded.");
     }
 
     ShutdownSystemXInput();
