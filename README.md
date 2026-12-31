@@ -8,7 +8,7 @@ A lightweight, customizable C++20 VISE `.asi` quality-of-life mod for the sixth 
 - **`OnlyWhenInsideVehicle`** (`true`): Controls whether stay-in-vehicle behavior applies only when Jason is already seated in a vehicle.
 
 ## Requirements
-- **VISE (VI Script Extender)** (`ABI 1.6+`, e.g. via VODKA or standalone VISE bundle).
+- **VISE (VI Script Extender)** (`ABI 1.6+`)
 
 ## Download & Installation (Windows x64)
 Each release on [GitHub Releases](https://github.com/Aijul/better-scooter-bros/releases) provides two options:
