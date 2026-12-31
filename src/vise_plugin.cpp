@@ -216,17 +216,10 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     PollPhoneCallState(cfg.debugLog);
     const auto scan = ScanActiveScripts(inv, cfg.scooterBrosScriptHash, cfg.debugLog);
 
-    // Only arm the stay-in-vehicle window when:
+    // Only arm stay-in-vehicle when:
     //  - The configured ScooterBrosScriptHash is active, OR
-    //  - A phone call was placed via VISE phone state, OR
-    //  - A brand-new script thread spawned while seated in a vehicle (with ScooterBrosScriptHash == 0).
-    if (cfg.scooterBrosScriptHash == 0u && scan.newScriptSpawned && isInVehicle) {
-        g_serviceWindowRemaining = kServiceWindowSeconds;
-        if (cfg.debugLog) {
-            bsb::Logger::Instance().Debug("New script thread spawned while seated; armed stay-in-vehicle window.");
-        }
-    }
-
+    //  - A phone call was detected via VISE phone state.
+    // Never auto-arm on random ambient free-roam scripts!
     const bool serviceActive =
         (cfg.scooterBrosScriptHash != 0u) ? scan.configuredHashActive : (g_serviceWindowRemaining > 0.0);
 
@@ -284,7 +277,7 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     const auto moduleDir = GetOwnModuleDirectory();
     bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.2-dev (VISE SDK) entry called.");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.3-dev (VISE SDK) entry called.");
 
     if (!host || !info) {
         bsb::Logger::Instance().Error("Null host or info pointer passed to VISE_PLUGIN_ENTRY.");
@@ -316,7 +309,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name = vise::view("Better Scooter Bros");
-    info->version = vise::view("0.2.2-dev");
+    info->version = vise::view("0.2.3-dev");
     info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
@@ -333,7 +326,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     }
 
     g_host = api;
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.2-dev loaded via VISE C++ SDK.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.3-dev loaded via VISE C++ SDK.");
     bsb::Logger::Instance().Info("VISE script_tick registered successfully.");
     return VISE_OK;
 }
@@ -344,7 +337,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     }
 
     if (g_host.unregister_tick(g_tickHandle) == VISE_OK) {
-        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.2-dev unloaded.");
+        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.3-dev unloaded.");
     }
 
     ShutdownSystemXInput();
