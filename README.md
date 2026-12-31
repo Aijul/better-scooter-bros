@@ -16,6 +16,34 @@ Available in **three editions**:
 
 ---
 
+## Download & Installation (Windows x64)
+Download the latest release from [GitHub Releases](https://github.com/Aijul/better-scooter-bros/releases):
+
+### Option 1: 2-Click Installer (VISE `.asi` Edition)
+Requires **VISE (VI Script Extender)** (`ABI 1.6+`).
+1. Download and extract `BetterScooterBros-vX.Y.Z-Windows-x64-Installer.zip`.
+2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your runner/VISE directory (the folder containing `plugins/` and `xinput1_4.dll`), toggle your preferred options, and click **Install** (or **Uninstall** to remove cleanly).
+
+### Option 2: Manual VISE `.asi` Only (Requires VISE)
+1. Download `BetterScooterBros-vX.Y.Z-Windows-x64-ASI-VISE.zip` (or standalone `BetterScooterBros.asi`).
+2. Copy `BetterScooterBros.asi` and `BetterScooterBros.ini` into your VISE `plugins/` folder.
+
+### Option 3: Standalone `.dll` (No VISE Dependency)
+1. Download `BetterScooterBros-vX.Y.Z-Windows-x64-DLL-Standalone.zip` (or standalone `BetterScooterBros.dll`).
+2. Load `BetterScooterBros.dll` (with `BetterScooterBros.ini` next to it) via any DLL injector or loader — **no VISE required**. It automatically detects the `1.0.2.1` game image in memory and installs its own MinHook detours.
+
+### Building Windows from Source (Windows x64)
+Requires CMake 3.20+ and a C++20 compiler (MSVC / Visual Studio Build Tools or MinGW-w64):
+
+```powershell
+cmake -B build -A x64
+cmake --build build --config Release
+```
+
+Produces `BetterScooterBros.asi`, `BetterScooterBros.dll`, and `BetterScooterBrosInstaller.exe`.
+
+---
+
 ## Download & Installation (Linux)
 
 Requires native mod ABI `1.6+`.
@@ -46,29 +74,3 @@ cargo build --release --manifest-path pengvin/Cargo.toml
 Copy `pengvin/target/release/libbetter_scooter_bros.so`, `pengvin/mod.toml`, `pengvin/icon.svg`, and `pengvin/README.md` into `<your-pengvin-mods-dir>/better-scooter-bros/`.
 
 ---
-
-## Download & Installation (Windows x64)
-Download the latest release from [GitHub Releases](https://github.com/Aijul/better-scooter-bros/releases):
-
-### Option 1: 2-Click Installer (VISE `.asi` Edition)
-Requires **VISE (VI Script Extender)** (`ABI 1.6+`).
-1. Download and extract `BetterScooterBros-vX.Y.Z-Windows-x64-Installer.zip`.
-2. Run `BetterScooterBrosInstaller.exe`, click **Browse...** to select your runner/VISE directory (the folder containing `plugins/` and `xinput1_4.dll`), toggle your preferred options, and click **Install** (or **Uninstall** to remove cleanly).
-
-### Option 2: Manual VISE `.asi` Only (Requires VISE)
-1. Download `BetterScooterBros-vX.Y.Z-Windows-x64-ASI-VISE.zip` (or standalone `BetterScooterBros.asi`).
-2. Copy `BetterScooterBros.asi` and `BetterScooterBros.ini` into your VISE `plugins/` folder.
-
-### Option 3: Standalone `.dll` (No VISE Dependency)
-1. Download `BetterScooterBros-vX.Y.Z-Windows-x64-DLL-Standalone.zip` (or standalone `BetterScooterBros.dll`).
-2. Load `BetterScooterBros.dll` (with `BetterScooterBros.ini` next to it) via any DLL injector or loader — **no VISE required**. It automatically detects the `1.0.2.1` game image in memory and installs its own MinHook detours.
-
-### Building Windows from Source (Windows x64)
-Requires CMake 3.20+ and a C++20 compiler (MSVC / Visual Studio Build Tools or MinGW-w64):
-
-```powershell
-cmake -B build -A x64
-cmake --build build --config Release
-```
-
-Produces `BetterScooterBros.asi`, `BetterScooterBros.dll`, and `BetterScooterBrosInstaller.exe`.
