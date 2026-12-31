@@ -295,8 +295,7 @@ void HandleInstall(HWND owner) {
     const std::filesystem::path installDir = ResolveInstallSubdir(targetDir);
 
     const std::vector<std::wstring> requiredFiles = {
-        L"BetterScooterBros.asi",
-        L"signatures.ini"
+        L"BetterScooterBros.asi"
     };
 
     for (const auto& filename : requiredFiles) {

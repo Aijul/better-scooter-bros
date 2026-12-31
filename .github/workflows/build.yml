@@ -30,8 +30,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/installer, dist/asi-only | Out-Null
-          Copy-Item build/Release/BetterScooterBros.asi, build/Release/BetterScooterBrosInstaller.exe, BetterScooterBros.ini, signatures.ini, installer/INSTALL.txt dist/installer/
-          Copy-Item build/Release/BetterScooterBros.asi, BetterScooterBros.ini, signatures.ini dist/asi-only/
+          Copy-Item build/Release/BetterScooterBros.asi, build/Release/BetterScooterBrosInstaller.exe, BetterScooterBros.ini, installer/INSTALL.txt dist/installer/
+          Copy-Item build/Release/BetterScooterBros.asi, BetterScooterBros.ini dist/asi-only/
 
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
@@ -73,7 +73,7 @@ jobs:
       - name: Stage artifact
         run: |
           mkdir -p dist/mingw
-          cp build/BetterScooterBros.asi build/BetterScooterBrosInstaller.exe BetterScooterBros.ini signatures.ini dist/mingw/
+          cp build/BetterScooterBros.asi build/BetterScooterBrosInstaller.exe BetterScooterBros.ini dist/mingw/
 
       - name: Upload MinGW artifact
         uses: actions/upload-artifact@v4

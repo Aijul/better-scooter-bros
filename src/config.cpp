@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <string>
 
 namespace bsb {
@@ -29,6 +31,12 @@ bool ParseBool(const std::string& raw, bool fallback) {
     if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") return true;
     if (lower == "false" || lower == "0" || lower == "no" || lower == "off") return false;
     return fallback;
+}
+
+std::uint32_t ParseU32(const std::string& raw, std::uint32_t fallback) {
+    char* endPtr = nullptr;
+    const unsigned long val = std::strtoul(raw.c_str(), &endPtr, 0);
+    return (endPtr != raw.c_str()) ? static_cast<std::uint32_t>(val) : fallback;
 }
 
 } // namespace
@@ -76,6 +84,8 @@ void Config::Load(const std::filesystem::path& iniPath) {
             autoEnterVehicleOnCall = ParseBool(val, autoEnterVehicleOnCall);
         } else if (key == "stayinvehicleduringrepair") {
             stayInVehicleDuringRepair = ParseBool(val, stayInVehicleDuringRepair);
+        } else if (key == "scooterbrosscripthash") {
+            scooterBrosScriptHash = ParseU32(val, scooterBrosScriptHash);
         }
     }
 
@@ -99,7 +109,10 @@ void Config::SaveDefault(const std::filesystem::path& iniPath) const {
          << "; Automatically enter the nearby/target vehicle every time you call Scooter Bros\n"
          << "AutoEnterVehicleOnCall=false\n"
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
-         << "StayInVehicleDuringRepair=true\n";
+         << "StayInVehicleDuringRepair=true\n\n"
+         << "[Advanced]\n"
+         << "; Optional JOAAT32 hash of the Scooter Bros script thread (0 = automatic heuristic)\n"
+         << "ScooterBrosScriptHash=0x0\n";
 }
 
 } // namespace bsb

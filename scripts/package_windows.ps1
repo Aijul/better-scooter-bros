@@ -32,15 +32,13 @@ $installerFiles = @(
     $asiBinary,
     $installerExe,
     "BetterScooterBros.ini",
-    "signatures.ini",
     "installer/INSTALL.txt",
     "README.md"
 )
 
 $asiOnlyFiles = @(
     $asiBinary,
-    "BetterScooterBros.ini",
-    "signatures.ini"
+    "BetterScooterBros.ini"
 )
 
 foreach ($file in $installerFiles) {

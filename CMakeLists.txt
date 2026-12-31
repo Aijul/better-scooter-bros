@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(BetterScooterBros VERSION 0.1.2 LANGUAGES C CXX)
+project(BetterScooterBros VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,41 +7,33 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
-# MinHook: lightweight x64 function hooking library (Windows & Wine/Proton friendly)
-FetchContent_Declare(
-    minhook
-    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-    GIT_TAG        v1.3.4
-)
-FetchContent_MakeAvailable(minhook)
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)
+endif()
 
-add_library(BetterScooterBros SHARED
-    src/dllmain.cpp
-    src/mod.cpp
-    src/mod.hpp
+# Fetch VISE (VI Script Extender) header-only C++20 SDK
+FetchContent_Declare(
+    vise_sdk_repo
+    GIT_REPOSITORY https://github.com/letilav0/VISE.git
+    GIT_TAG        main
+    GIT_SHALLOW    TRUE
+)
+FetchContent_Populate(vise_sdk_repo)
+
+add_library(BetterScooterBros MODULE
+    src/vise_plugin.cpp
     src/config.cpp
     src/config.hpp
     src/logger.cpp
     src/logger.hpp
-    src/pattern_scanner.cpp
-    src/pattern_scanner.hpp
-    src/signatures.cpp
-    src/signatures.hpp
-    src/state_tracker.cpp
-    src/state_tracker.hpp
-    src/hooks/scooter_bros_hooks.cpp
-    src/hooks/scooter_bros_hooks.hpp
 )
 
 target_include_directories(BetterScooterBros PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${vise_sdk_repo_SOURCE_DIR}/sdk/include
 )
 
-target_link_libraries(BetterScooterBros PRIVATE
-    minhook
-)
-
-# Output as BetterScooterBros.asi instead of .dll
+# Output as BetterScooterBros.asi
 set_target_properties(BetterScooterBros PROPERTIES
     OUTPUT_NAME "BetterScooterBros"
     PREFIX ""
@@ -50,9 +42,7 @@ set_target_properties(BetterScooterBros PROPERTIES
 
 if (MSVC)
     target_compile_options(BetterScooterBros PRIVATE /W4 /permissive- /Zc:__cplusplus)
-    # Static runtime minimizes external redistributable issues on Windows and Proton/Wine
     set_property(TARGET BetterScooterBros PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    set_property(TARGET minhook PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 elseif (MINGW)
     target_compile_options(BetterScooterBros PRIVATE -Wall -Wextra)
     target_link_options(BetterScooterBros PRIVATE -static -static-libgcc -static-libstdc++)
@@ -63,7 +53,7 @@ target_compile_definitions(BetterScooterBros PRIVATE
     NOMINMAX
 )
 
-# Two-click native Windows / Wine GUI Installer & Uninstaller
+# Two-click native Windows GUI Installer & Uninstaller
 add_executable(BetterScooterBrosInstaller WIN32
     installer/main.cpp
     installer/installer.rc
