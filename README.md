@@ -4,7 +4,7 @@ A lightweight, customizable quality-of-life mod for the sixth title (`1.0.2.1`) 
 
 Available in **four editions**:
 - **`libbetter_scooter_bros.so`** — **Linux (PengVIn Native)** edition (`ABI 1.6+`, live in-game settings menu & `Ctrl+F8` Option 2 toggle hotkey).
-- **`libbetter_scooter_bros_universal.so`** — **Linux (Universal Standalone)** edition (**zero launcher/ABI dependency** — works on any native Linux x64 runner via `LD_PRELOAD` or any `.so` loader, with live-reloading `BetterScooterBros.ini` and env overrides).
+- **`libbetter_scooter_bros_universal.so`** — **Linux (Universal Standalone)** edition (**zero launcher/ABI dependency**)
 - **`BetterScooterBros.asi`** — **Windows (VISE)** plugin edition (requires **VISE** `ABI 1.6+`).
 - **`BetterScooterBros.dll`** — **Windows (Standalone)** DLL edition (**no VISE dependency**, self-contained with MinHook; also works under Wine / Proton / SteamOS).
 
