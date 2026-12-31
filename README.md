@@ -14,7 +14,7 @@ Available in **four editions**:
   - **Linux (PengVIn):** Toggle live anytime in **Pause → Settings → PengVIn → Mods → Better Scooter Bros**, or press **`Ctrl+F8`** (rebindable, with corner toast feedback).
   - **Linux (Universal):** Edit `AutoEnterVehicleOnCall=false` in `BetterScooterBros.ini` (hot-reloads automatically without restarting) or launch with `BSB_AUTO_ENTER=0`.
   - **Windows:** Configurable via `BetterScooterBros.ini` or the Installer GUI.
-- **`OnlyWhenInsideVehicle`** (`true`): Controls whether Option 1 stay-in-vehicle behavior applies only when the player is already seated in a vehicle.
+- **Option 3 — `OnlyWhenInsideVehicle`** (`true`): Only keeps or warps the player into a vehicle when they were already inside one when calling Scooter Bros (stays on foot otherwise for both repairs and vehicle calls).
 
 ---
 

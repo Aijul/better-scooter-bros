@@ -11,7 +11,7 @@ Configure live in **Pause → Settings → PengVIn → Mods → Better Scooter B
 - **Enable Better Scooter Bros** (`true`): Master switch for the mod.
 - **Option 1: Stay in vehicle during repair** (`true`): Prevents Scooter Bros from forcing you out onto the sidewalk when repairing your current vehicle.
 - **Option 2: Auto-enter delivered vehicle** (`true`): Automatically places you into the driver's seat of a newly delivered Scooter Bros vehicle (never Scooter Bros' own NPC scooter).
-- **Only when inside vehicle (Option 1)** (`true`): Applies Option 1 only when you were already seated inside a vehicle when Scooter Bros triggered.
+- **Option 3: Only when inside vehicle** (`true`): Only keeps or warps you into a vehicle when you were already seated inside one when calling Scooter Bros (stays on foot otherwise).
 - **Debug logging** (`false`): Writes extra diagnostic detail to `.pengvin/logs/better-scooter-bros.log`.
 - **Hotkey — Toggle Option 2: Auto-enter delivered car** (`Ctrl+F8`, rebindable): Live-toggles Option 2 on/off anytime with a corner toast confirmation.
 

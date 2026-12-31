@@ -1,6 +1,6 @@
 [package]
 name = "better-scooter-bros-linux-universal"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Universal standalone Linux x86-64 shared library for Better Scooter Bros (no launcher/ABI dependency; works via LD_PRELOAD or any .so loader)."
 license = "MIT"

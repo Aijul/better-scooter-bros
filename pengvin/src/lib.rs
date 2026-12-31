@@ -1,4 +1,4 @@
-//! Native Linux PengVIn ABI v1.6 edition of Better Scooter Bros (`v0.8.0`).
+//! Native Linux PengVIn ABI v1.6 edition of Better Scooter Bros (`v0.8.1`).
 //!
 //! Keeps the player inside their vehicle when calling Scooter Bros to repair a car (Option 1), and
 //! optionally places them straight into the driver's seat when calling Scooter Bros to deliver a
@@ -57,10 +57,12 @@ const H_CLEAR_PED_TASKS: u64 = 0xE950_0D32_1E10_C3ED;
 const H_TASK_WARP_PED_INTO_VEHICLE: u64 = 0xEE3A_097B_6582_F6EB;
 
 const SCOOTER_WINDOW_MS: u64 = 4_000;
+const BASELINE_BUCKET_MS: u64 = 1_500;
 const SEAT_CONFIRM_DURATION_S: f64 = 1.2;
 const DRIVER_SEAT: u64 = (-1i64) as u64;
 const MAX_CANDIDATES: usize = 4;
 const BLACKLIST_SIZE: usize = 8;
+const PREEXISTING_SIZE: usize = 16;
 const HOOK_COUNT: usize = 8;
 
 #[repr(C)]
@@ -139,6 +141,13 @@ impl TickState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PrepOutcome {
+    opened_new_window: bool,
+    is_repair: bool,
+    became_repair: bool,
+}
+
 struct ScooterTracker {
     active: AtomicBool,
     enabled: AtomicBool,
@@ -149,16 +158,30 @@ struct ScooterTracker {
 
     player_ped: AtomicHandle,
     player_veh: AtomicHandle,
+    last_player_veh: AtomicHandle,
 
     veh_before_scooter: AtomicHandle,
+    last_veh_before_scooter: AtomicHandle,
     was_in_vehicle_at_scooter: AtomicBool,
     scooter_window_until_ms: AtomicU64,
+    window_is_repair: AtomicBool,
 
     cand: [AtomicHandle; MAX_CANDIDATES],
+    cand_is_repair: [AtomicBool; MAX_CANDIDATES],
     cand_count: AtomicU32,
 
     npc_veh: [AtomicHandle; BLACKLIST_SIZE],
     npc_veh_write_idx: AtomicU32,
+
+    known_preexisting_veh: [AtomicHandle; PREEXISTING_SIZE],
+    known_preexisting_write_idx: AtomicU32,
+
+    seq_handle_tag: AtomicU32,
+    seq_bucket_start_ms: AtomicU64,
+    seq_current_max: AtomicU32,
+    seq_staged_max: AtomicU32,
+    seq_lagged_baseline: AtomicU32,
+    window_baseline_seq: AtomicU32,
 
     pending_seat_confirm: AtomicBool,
     blocked_teleport_count: AtomicU32,
@@ -176,25 +199,162 @@ impl ScooterTracker {
 
             player_ped: AtomicHandle::new(),
             player_veh: AtomicHandle::new(),
+            last_player_veh: AtomicHandle::new(),
 
             veh_before_scooter: AtomicHandle::new(),
+            last_veh_before_scooter: AtomicHandle::new(),
             was_in_vehicle_at_scooter: AtomicBool::new(false),
             scooter_window_until_ms: AtomicU64::new(0),
+            window_is_repair: AtomicBool::new(false),
 
             cand: [const { AtomicHandle::new() }; MAX_CANDIDATES],
+            cand_is_repair: [const { AtomicBool::new(false) }; MAX_CANDIDATES],
             cand_count: AtomicU32::new(0),
 
             npc_veh: [const { AtomicHandle::new() }; BLACKLIST_SIZE],
             npc_veh_write_idx: AtomicU32::new(0),
+
+            known_preexisting_veh: [const { AtomicHandle::new() }; PREEXISTING_SIZE],
+            known_preexisting_write_idx: AtomicU32::new(0),
+
+            seq_handle_tag: AtomicU32::new(0),
+            seq_bucket_start_ms: AtomicU64::new(0),
+            seq_current_max: AtomicU32::new(0),
+            seq_staged_max: AtomicU32::new(0),
+            seq_lagged_baseline: AtomicU32::new(0),
+            window_baseline_seq: AtomicU32::new(0),
 
             pending_seat_confirm: AtomicBool::new(false),
             blocked_teleport_count: AtomicU32::new(0),
         }
     }
 
+    #[inline]
+    const fn handle_tag(h: Handle) -> u32 {
+        (h.hi >> 48) as u32
+    }
+
+    #[inline]
+    const fn handle_seq(h: Handle) -> u32 {
+        (h.hi & 0xFFFF_FFFF) as u32
+    }
+
+    #[inline]
+    const fn seq_gt(a: u32, b: u32) -> bool {
+        b == 0 || (a.wrapping_sub(b) as i32) > 0
+    }
+
+    #[inline]
+    const fn seq_le(a: u32, b: u32) -> bool {
+        b != 0 && (a.wrapping_sub(b) as i32) <= 0
+    }
+
     fn matches_player_ped(&self, handle: Handle) -> bool {
         let ped = self.player_ped.load();
         ped.valid() && ped == handle
+    }
+
+    fn observe_player_ped(&self, ped: Handle, now_ms: u64) {
+        if !ped.valid() {
+            return;
+        }
+        self.player_ped.store(ped);
+        let tag = Self::handle_tag(ped);
+        if tag != 0 {
+            let _ = self
+                .seq_handle_tag
+                .compare_exchange(0, tag, Ordering::AcqRel, Ordering::Acquire);
+        }
+        self.observe_world_handle(ped, now_ms);
+    }
+
+    fn observe_player_vehicle(&self, veh: Handle, now_ms: u64) {
+        self.player_veh.store(veh);
+        if veh.valid() {
+            self.last_player_veh.store(veh);
+            if now_ms > self.scooter_window_until_ms.load(Ordering::Acquire) {
+                self.record_preexisting_vehicle(veh);
+            }
+            self.observe_world_handle(veh, now_ms);
+        }
+    }
+
+    fn observe_world_handle(&self, h: Handle, now_ms: u64) {
+        if !h.valid() {
+            return;
+        }
+        let tag = self.seq_handle_tag.load(Ordering::Acquire);
+        if tag == 0 || Self::handle_tag(h) != tag {
+            return;
+        }
+        let seq = Self::handle_seq(h);
+        if seq == 0 {
+            return;
+        }
+        // Keep the lagged baseline frozen while a Scooter Bros window is active so freshly
+        // spawned delivery vehicles are never folded into the pre-window baseline.
+        if now_ms <= self.scooter_window_until_ms.load(Ordering::Acquire) {
+            return;
+        }
+
+        let mut cur = self.seq_current_max.load(Ordering::Acquire);
+        while Self::seq_gt(seq, cur) {
+            match self.seq_current_max.compare_exchange_weak(
+                cur,
+                seq,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+
+        let start = self.seq_bucket_start_ms.load(Ordering::Acquire);
+        if start == 0 {
+            let _ = self.seq_bucket_start_ms.compare_exchange(
+                0,
+                now_ms,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            return;
+        }
+
+        if now_ms.saturating_sub(start) >= BASELINE_BUCKET_MS
+            && self
+                .seq_bucket_start_ms
+                .compare_exchange(start, now_ms, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
+            let staged = self.seq_staged_max.load(Ordering::Acquire);
+            if staged != 0 {
+                self.seq_lagged_baseline.store(staged, Ordering::Release);
+            }
+            let latest = self.seq_current_max.load(Ordering::Acquire);
+            if latest != 0 {
+                self.seq_staged_max.store(latest, Ordering::Release);
+            }
+        }
+    }
+
+    fn record_preexisting_vehicle(&self, veh: Handle) {
+        if !veh.valid() || self.is_preexisting_vehicle(veh) {
+            return;
+        }
+        let slot = (self
+            .known_preexisting_write_idx
+            .fetch_add(1, Ordering::AcqRel) as usize)
+            % PREEXISTING_SIZE;
+        self.known_preexisting_veh[slot].store(veh);
+    }
+
+    fn is_preexisting_vehicle(&self, veh: Handle) -> bool {
+        veh.valid()
+            && self
+                .known_preexisting_veh
+                .iter()
+                .any(|slot| slot.load() == veh)
     }
 
     fn blacklist_npc_vehicle(&self, veh: Handle) {
@@ -203,53 +363,137 @@ impl ScooterTracker {
         }
         let slot = (self.npc_veh_write_idx.fetch_add(1, Ordering::AcqRel) as usize) % BLACKLIST_SIZE;
         self.npc_veh[slot].store(veh);
+
+        let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
+        let mut any_repair = false;
+        let mut matched_cand = false;
+        for i in 0..count {
+            if self.cand[i].load() == veh {
+                self.cand_is_repair[i].store(false, Ordering::Release);
+                matched_cand = true;
+            }
+            if self.cand_is_repair[i].load(Ordering::Acquire) {
+                any_repair = true;
+            }
+        }
+        if matched_cand {
+            self.window_is_repair.store(any_repair, Ordering::Release);
+        }
     }
 
     fn is_vehicle_blacklisted_as_npc(&self, veh: Handle) -> bool {
         self.npc_veh.iter().any(|slot| slot.load() == veh)
     }
 
-    /// Records a Scooter Bros vehicle preparation call. Returns `true` when a brand-new window opens.
+    fn is_existing_repair_candidate(&self, veh: Handle) -> bool {
+        if !veh.valid() {
+            return false;
+        }
+        let prev_veh = self.veh_before_scooter.load();
+        if prev_veh.valid() && veh == prev_veh {
+            return true;
+        }
+        let last_veh = self.last_veh_before_scooter.load();
+        if last_veh.valid() && veh == last_veh {
+            return true;
+        }
+        if self.is_preexisting_vehicle(veh) {
+            return true;
+        }
+        let tag = self.seq_handle_tag.load(Ordering::Acquire);
+        let baseline = self.window_baseline_seq.load(Ordering::Acquire);
+        if tag != 0 && baseline != 0 && Self::handle_tag(veh) == tag {
+            return Self::seq_le(Self::handle_seq(veh), baseline);
+        }
+        false
+    }
+
+    /// Records a Scooter Bros vehicle preparation call.
     fn on_scooter_vehicle_prepared(
         &self,
         veh: Handle,
         now_ms: u64,
         live_cur_veh: Option<Handle>,
-    ) -> bool {
+    ) -> PrepOutcome {
         if !self.active.load(Ordering::Acquire) || !self.enabled.load(Ordering::Relaxed) {
-            return false;
+            return PrepOutcome::default();
         }
         if !veh.valid() {
-            return false;
+            return PrepOutcome::default();
         }
 
         let prev_until = self.scooter_window_until_ms.load(Ordering::Acquire);
         let opened_new_window = now_ms > prev_until;
         if opened_new_window {
+            // Promote non-NPC candidates from the prior window so repairing a previously
+            // delivered or initialized vehicle in a later call is recognized as a repair.
+            let old_count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
+            for i in 0..old_count {
+                let prev_cand = self.cand[i].load();
+                if prev_cand.valid() && !self.is_vehicle_blacklisted_as_npc(prev_cand) {
+                    self.record_preexisting_vehicle(prev_cand);
+                }
+                self.cand_is_repair[i].store(false, Ordering::Release);
+            }
+
             let cur_veh = live_cur_veh.unwrap_or_else(|| self.player_veh.load());
+            let last_veh = if cur_veh.valid() {
+                cur_veh
+            } else {
+                self.last_player_veh.load()
+            };
             self.veh_before_scooter.store(cur_veh);
+            self.last_veh_before_scooter.store(last_veh);
             self.was_in_vehicle_at_scooter
                 .store(cur_veh.valid(), Ordering::Release);
+            self.window_baseline_seq.store(
+                self.seq_lagged_baseline.load(Ordering::Acquire),
+                Ordering::Release,
+            );
+            self.window_is_repair.store(false, Ordering::Release);
             self.cand_count.store(0, Ordering::Release);
         }
 
+        let is_repair =
+            !self.is_vehicle_blacklisted_as_npc(veh) && self.is_existing_repair_candidate(veh);
+        let mut became_repair = false;
+
         let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
-        for slot in &self.cand[..count] {
+        let mut found_idx = None;
+        for (i, slot) in self.cand[..count].iter().enumerate() {
             if slot.load() == veh {
-                self.scooter_window_until_ms
-                    .store(now_ms.saturating_add(SCOOTER_WINDOW_MS), Ordering::Release);
-                return opened_new_window;
+                found_idx = Some(i);
+                break;
             }
         }
 
-        if count < MAX_CANDIDATES {
+        if let Some(i) = found_idx {
+            if is_repair {
+                self.cand_is_repair[i].store(true, Ordering::Release);
+            }
+        } else if count < MAX_CANDIDATES {
             self.cand[count].store(veh);
+            self.cand_is_repair[count].store(is_repair, Ordering::Release);
             self.cand_count.store((count + 1) as u32, Ordering::Release);
         }
 
         self.scooter_window_until_ms
             .store(now_ms.saturating_add(SCOOTER_WINDOW_MS), Ordering::Release);
-        opened_new_window
+
+        if is_repair {
+            became_repair = !self.window_is_repair.swap(true, Ordering::AcqRel);
+            // If an early teleport armed seat confirmation before the repaired vehicle was seen,
+            // disarm it immediately when Option 3 / Option 1 says we should stay outside.
+            if !self.should_intercept_scooter_exit(now_ms) {
+                self.pending_seat_confirm.store(false, Ordering::Release);
+            }
+        }
+
+        PrepOutcome {
+            opened_new_window,
+            is_repair,
+            became_repair,
+        }
     }
 
     fn should_intercept_scooter_exit(&self, now_ms: u64) -> bool {
@@ -260,18 +504,20 @@ impl ScooterTracker {
             return false;
         }
 
-        if self.auto_enter.load(Ordering::Relaxed) {
-            return true;
+        // Option 3: When enabled, never intercept or warp if the player was on foot
+        // when calling Scooter Bros (applies to both repairs and vehicle deliveries).
+        if self.only_when_inside.load(Ordering::Relaxed)
+            && !self.was_in_vehicle_at_scooter.load(Ordering::Acquire)
+        {
+            return false;
         }
 
-        if self.stay_in_vehicle.load(Ordering::Relaxed) {
-            if !self.only_when_inside.load(Ordering::Relaxed) {
-                return true;
-            }
-            return self.was_in_vehicle_at_scooter.load(Ordering::Acquire);
+        let stay_in_car = self.stay_in_vehicle.load(Ordering::Relaxed);
+        if self.window_is_repair.load(Ordering::Acquire) {
+            return stay_in_car;
         }
 
-        false
+        stay_in_car || self.auto_enter.load(Ordering::Relaxed)
     }
 
     fn choose_best_target_vehicle(
@@ -286,6 +532,12 @@ impl ScooterTracker {
         let only_when_inside = self.only_when_inside.load(Ordering::Relaxed);
         let was_in_veh = self.was_in_vehicle_at_scooter.load(Ordering::Acquire);
 
+        // Option 3 hard gate: never warp the player into any vehicle when they called
+        // Scooter Bros from on foot.
+        if only_when_inside && !was_in_veh {
+            return Handle::ZERO;
+        }
+
         let mut is_free_of_npc = |veh: Handle| -> bool {
             if self.is_vehicle_blacklisted_as_npc(veh) {
                 return false;
@@ -296,10 +548,11 @@ impl ScooterTracker {
 
         let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
         let mut repaired_current_veh = Handle::ZERO;
+        let mut repaired_existing_veh = Handle::ZERO;
         let mut new_delivered_veh = Handle::ZERO;
 
-        for slot in &self.cand[..count] {
-            let cand = slot.load();
+        for i in 0..count {
+            let cand = self.cand[i].load();
             if !cand.valid() || !does_exist(cand) {
                 continue;
             }
@@ -309,24 +562,44 @@ impl ScooterTracker {
 
             if prev_veh.valid() && cand == prev_veh {
                 repaired_current_veh = cand;
+            } else if self.cand_is_repair[i].load(Ordering::Acquire)
+                || self.is_existing_repair_candidate(cand)
+            {
+                if !repaired_existing_veh.valid() {
+                    repaired_existing_veh = cand;
+                }
             } else if !new_delivered_veh.valid() {
                 new_delivered_veh = cand;
             }
         }
 
-        // 1. Option 1: If the player's current vehicle was repaired by Scooter Bros, keep them in it.
-        if stay_in_car && (!only_when_inside || was_in_veh) && repaired_current_veh.valid() {
-            return repaired_current_veh;
+        // 1. Repair of an existing vehicle (currently seated or previously existing car):
+        //    governed by Option 1 (`stay_in_vehicle`).
+        let repaired_veh = if repaired_current_veh.valid() {
+            repaired_current_veh
+        } else {
+            repaired_existing_veh
+        };
+        if repaired_veh.valid() || self.window_is_repair.load(Ordering::Acquire) {
+            if stay_in_car {
+                if repaired_veh.valid() {
+                    return repaired_veh;
+                }
+                if prev_veh.valid() && does_exist(prev_veh) && is_free_of_npc(prev_veh) {
+                    return prev_veh;
+                }
+            }
+            return Handle::ZERO;
         }
 
-        // 2. Option 2: Otherwise, if a new vehicle was delivered (not an NPC scooter) and auto-enter is on.
+        // 2. Option 2: New vehicle delivered by Scooter Bros (not an NPC scooter).
         if auto_enter && new_delivered_veh.valid() {
             return new_delivered_veh;
         }
 
-        // 3. Fallback: keep the player in their previous vehicle if seated and it still exists.
+        // 3. Fallback: keep the player in their previous vehicle if seated and no new car replaced it.
         if stay_in_car
-            && (!only_when_inside || was_in_veh)
+            && !new_delivered_veh.valid()
             && prev_veh.valid()
             && does_exist(prev_veh)
             && is_free_of_npc(prev_veh)
@@ -557,28 +830,35 @@ fn handle_scooter_prep(veh: Handle, caller: usize, source: &'static str) {
     if !is_title_code(caller) {
         return;
     }
+    let now = now_ms();
     let mut live_cur_veh = None;
     if let Some(_guard) = ReentrancyGuard::try_enter() {
         let ped = direct_player_ped_id();
         if ped.valid() {
-            TRACKER.player_ped.store(ped);
+            TRACKER.observe_player_ped(ped, now);
             let cur = direct_get_vehicle_ped_is_using(ped);
-            TRACKER.player_veh.store(cur);
+            TRACKER.observe_player_vehicle(cur, now);
             live_cur_veh = Some(cur);
         }
     }
-    let opened = TRACKER.on_scooter_vehicle_prepared(veh, now_ms(), live_cur_veh);
-    if (opened || TRACKER.debug_log.load(Ordering::Relaxed))
+    let outcome = TRACKER.on_scooter_vehicle_prepared(veh, now, live_cur_veh);
+    if (outcome.opened_new_window
+        || outcome.became_repair
+        || TRACKER.debug_log.load(Ordering::Relaxed))
         && let Some(host) = HOST.get()
     {
         let prev = TRACKER.veh_before_scooter.load();
+        let last = TRACKER.last_veh_before_scooter.load();
         host.log(
             LogLevel::Info,
             &format!(
-                "Scooter prep ({source}): cand={:#018X} prevVeh={:#018X} wasInVeh={} newWin={opened}",
+                "Scooter prep ({source}): cand={:#018X} prevVeh={:#018X} lastVeh={:#018X} wasInVeh={} isRepair={} newWin={}",
                 veh.hi,
                 prev.hi,
+                last.hi,
                 TRACKER.was_in_vehicle_at_scooter.load(Ordering::Acquire),
+                outcome.is_repair,
+                outcome.opened_new_window,
             ),
         );
     }
@@ -638,8 +918,14 @@ extern "win64" fn body_task_enter_veh(raw: *mut c_void, caller: usize) {
             if !c.args.is_null() && c.arg_count >= 4 {
                 let args = unsafe { std::slice::from_raw_parts(c.args, c.arg_count as usize) };
                 let ped = Handle::from_cells([args[0], args[1]]);
-                if !TRACKER.matches_player_ped(ped) {
-                    TRACKER.blacklist_npc_vehicle(Handle::from_cells([args[2], args[3]]));
+                let veh = Handle::from_cells([args[2], args[3]]);
+                let now = now_ms();
+                if TRACKER.matches_player_ped(ped) {
+                    TRACKER.observe_player_vehicle(veh, now);
+                } else {
+                    TRACKER.observe_world_handle(ped, now);
+                    TRACKER.observe_world_handle(veh, now);
+                    TRACKER.blacklist_npc_vehicle(veh);
                 }
             }
         }
@@ -655,8 +941,12 @@ extern "win64" fn body_task_veh_drive(raw: *mut c_void, caller: usize) {
             if !c.args.is_null() && c.arg_count >= 4 {
                 let args = unsafe { std::slice::from_raw_parts(c.args, c.arg_count as usize) };
                 let ped = Handle::from_cells([args[0], args[1]]);
+                let veh = Handle::from_cells([args[2], args[3]]);
+                let now = now_ms();
                 if !TRACKER.matches_player_ped(ped) {
-                    TRACKER.blacklist_npc_vehicle(Handle::from_cells([args[2], args[3]]));
+                    TRACKER.observe_world_handle(ped, now);
+                    TRACKER.observe_world_handle(veh, now);
+                    TRACKER.blacklist_npc_vehicle(veh);
                 }
             }
         }
@@ -873,6 +1163,12 @@ unsafe extern "C" fn on_auto_enter_change(_user: usize, _id: ConfigId, value: bo
 unsafe extern "C" fn on_only_when_inside_change(_user: usize, _id: ConfigId, value: bool) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         TRACKER.only_when_inside.store(value, Ordering::Relaxed);
+        if let Some(host) = HOST.get() {
+            host.log(
+                LogLevel::Info,
+                &format!("Option 3 (Only when inside vehicle) = {value}"),
+            );
+        }
     }));
 }
 
@@ -921,7 +1217,7 @@ impl NativeMod for BetterScooterBros {
         host.log(
             LogLevel::Info,
             &format!(
-                "Better Scooter Bros v0.8.0 initializing (base={base:#x}, size={size:#x}, ts={timestamp:#x})"
+                "Better Scooter Bros v0.8.1 initializing (base={base:#x}, size={size:#x}, ts={timestamp:#x})"
             ),
         );
 
@@ -983,8 +1279,8 @@ impl NativeMod for BetterScooterBros {
         let only_inside_id = cfg
             .register_bool(
                 "only_when_inside_vehicle",
-                "Only when inside vehicle (Option 1)",
-                "Only apply Option 1 stay-in-vehicle behavior when already seated in a vehicle.",
+                "Option 3: Only when inside vehicle",
+                "Only keep or warp you into a vehicle when you were already inside one when calling Scooter Bros (stays on foot otherwise).",
                 true,
                 Some(on_only_when_inside_change),
                 user,
@@ -1094,7 +1390,7 @@ impl NativeMod for BetterScooterBros {
         host.log(
             LogLevel::Info,
             &format!(
-                "Better Scooter Bros v0.8.0 loaded (8 chained detours active; stay={}, autoEnter={}, onlyWhenInside={})",
+                "Better Scooter Bros v0.8.1 loaded (8 chained detours active; stay={}, autoEnter={}, onlyWhenInside={})",
                 TRACKER.stay_in_vehicle.load(Ordering::Relaxed),
                 TRACKER.auto_enter.load(Ordering::Relaxed),
                 TRACKER.only_when_inside.load(Ordering::Relaxed),
@@ -1121,8 +1417,9 @@ impl NativeMod for BetterScooterBros {
         }
 
         let current_veh = tick_get_vehicle_ped_is_using(natives, ped);
-        TRACKER.player_ped.store(ped);
-        TRACKER.player_veh.store(current_veh);
+        let now = now_ms();
+        TRACKER.observe_player_ped(ped, now);
+        TRACKER.observe_player_vehicle(current_veh, now);
 
         let Ok(mut state) = self.tick_state.try_lock() else {
             return;
@@ -1207,8 +1504,10 @@ mod tests {
     #[test]
     fn keeps_player_in_repaired_current_car() {
         let t = active_tracker();
-        t.player_veh.store(MY_CAR);
-        assert!(t.on_scooter_vehicle_prepared(MY_CAR, 1_000, Some(MY_CAR)));
+        t.observe_player_vehicle(MY_CAR, 500);
+        let outcome = t.on_scooter_vehicle_prepared(MY_CAR, 1_000, Some(MY_CAR));
+        assert!(outcome.opened_new_window);
+        assert!(outcome.is_repair);
 
         assert!(t.should_intercept_scooter_exit(1_500));
         assert!(!t.should_intercept_scooter_exit(5_500));
@@ -1218,8 +1517,224 @@ mod tests {
     }
 
     #[test]
+    fn option_3_on_keeps_player_outside_when_fixing_from_on_foot() {
+        // Exact reproduction of the reported bug:
+        // Option 1=true, Option 2=true, Option 3 (only_when_inside)=true.
+        // Lucia drove MY_CAR, stepped outside, and called Scooter Bros for a fix.
+        let t = active_tracker();
+        t.observe_player_vehicle(MY_CAR, 500);
+        t.observe_player_vehicle(Handle::ZERO, 800); // stepped out of car
+
+        // Scooter Bros spawns NPC scooter first, then repairs MY_CAR.
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Some(Handle::ZERO));
+        t.blacklist_npc_vehicle(SCOOTER);
+        let repair = t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Some(Handle::ZERO));
+        assert!(repair.is_repair);
+        assert!(repair.became_repair);
+
+        assert!(!t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_on_keeps_player_outside_even_if_scooter_not_yet_blacklisted() {
+        // Even if the NPC scooter wasn't blacklisted yet during a repair call on foot,
+        // recognizing MY_CAR as a repair must never warp the player onto the scooter or car.
+        let t = active_tracker();
+        t.observe_player_vehicle(MY_CAR, 500);
+        t.observe_player_vehicle(Handle::ZERO, 800);
+
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Some(Handle::ZERO));
+        t.pending_seat_confirm.store(true, Ordering::Release);
+        t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Some(Handle::ZERO));
+
+        assert!(!t.pending_seat_confirm.load(Ordering::Acquire));
+        assert!(!t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_on_keeps_player_outside_when_fixing_never_entered_car_via_seq_baseline() {
+        // Realistic GTA VI 1.0.2.1 handles from live PengVIn log:
+        // player never sat in car during this session, but car existed well before the call.
+        let real_player = Handle {
+            lo: 1,
+            hi: 0x0002_0003_6B36_6BCC,
+        };
+        let ambient_npc_veh = Handle {
+            lo: 2,
+            hi: 0x0002_0150_6B36_7340,
+        };
+        let existing_car = Handle {
+            lo: 3,
+            hi: 0x0002_0087_6B36_732B,
+        };
+        let repair_scooter = Handle {
+            lo: 4,
+            hi: 0x0002_02C0_6B36_7354,
+        };
+
+        let t = ScooterTracker::new();
+        t.active.store(true, Ordering::Release);
+        t.observe_player_ped(real_player, 1_000);
+        t.observe_world_handle(ambient_npc_veh, 1_500);
+        t.observe_world_handle(ambient_npc_veh, 3_500); // stages ambient_npc_veh
+        t.observe_world_handle(ambient_npc_veh, 5_500); // promotes to lagged baseline
+
+        t.on_scooter_vehicle_prepared(repair_scooter, 10_000, Some(Handle::ZERO));
+        t.blacklist_npc_vehicle(repair_scooter);
+        let outcome = t.on_scooter_vehicle_prepared(existing_car, 10_010, Some(Handle::ZERO));
+        assert!(outcome.is_repair);
+        assert!(!t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(real_player, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_on_keeps_player_on_foot_for_newly_delivered_car() {
+        // When Option 3 (only_when_inside) is ON, calling Scooter Bros while on foot
+        // must NEVER put the player inside the car — neither for fixes nor deliveries.
+        let real_player = Handle {
+            lo: 1,
+            hi: 0x0002_0003_6B36_8073,
+        };
+        let old_car = Handle {
+            lo: 2,
+            hi: 0x0002_01BA_6B36_8074,
+        };
+        let delivery_scooter = Handle {
+            lo: 3,
+            hi: 0x0002_007D_6B36_80B2,
+        };
+        let delivered_car = Handle {
+            lo: 4,
+            hi: 0x0002_0090_6B36_80B4,
+        };
+
+        let t = ScooterTracker::new();
+        t.active.store(true, Ordering::Release);
+        t.observe_player_ped(real_player, 1_000);
+        t.observe_player_vehicle(old_car, 1_500);
+        t.observe_player_vehicle(Handle::ZERO, 3_500);
+
+        t.on_scooter_vehicle_prepared(delivery_scooter, 10_000, Some(Handle::ZERO));
+        t.blacklist_npc_vehicle(delivery_scooter);
+        t.on_scooter_vehicle_prepared(delivered_car, 10_020, Some(Handle::ZERO));
+
+        assert!(!t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(real_player, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_on_auto_enters_newly_delivered_car_when_already_inside_vehicle() {
+        // When already seated in a vehicle, Option 3 allows Option 2 to warp straight into
+        // the newly delivered vehicle.
+        let t = active_tracker();
+        t.observe_player_vehicle(MY_CAR, 500);
+        t.blacklist_npc_vehicle(SCOOTER);
+        t.on_scooter_vehicle_prepared(SCOOTER, 10_000, Some(MY_CAR));
+        t.on_scooter_vehicle_prepared(NEW_CAR, 10_020, Some(MY_CAR));
+
+        assert!(t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            NEW_CAR
+        );
+    }
+
+    #[test]
+    fn option_3_off_auto_enters_newly_delivered_car_from_on_foot() {
+        let t = active_tracker();
+        t.only_when_inside.store(false, Ordering::Relaxed);
+        t.blacklist_npc_vehicle(SCOOTER);
+        t.on_scooter_vehicle_prepared(SCOOTER, 10_000, Some(Handle::ZERO));
+        t.on_scooter_vehicle_prepared(NEW_CAR, 10_020, Some(Handle::ZERO));
+
+        assert!(t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            NEW_CAR
+        );
+    }
+
+    #[test]
+    fn option_3_off_warps_into_repaired_car_from_on_foot() {
+        let t = active_tracker();
+        t.auto_enter.store(false, Ordering::Relaxed);
+        t.only_when_inside.store(false, Ordering::Relaxed);
+        t.observe_player_vehicle(MY_CAR, 500);
+        t.observe_player_vehicle(Handle::ZERO, 800);
+
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Some(Handle::ZERO));
+        t.blacklist_npc_vehicle(SCOOTER);
+        let repair = t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Some(Handle::ZERO));
+        assert!(repair.is_repair);
+        assert!(t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            MY_CAR
+        );
+    }
+
+    #[test]
+    fn repairing_previously_delivered_car_on_foot_respects_option_3() {
+        let t = active_tracker();
+        t.only_when_inside.store(false, Ordering::Relaxed);
+        // Window 1: deliver NEW_CAR while on foot with Option 3 OFF -> Option 2 enters it.
+        t.blacklist_npc_vehicle(SCOOTER);
+        t.on_scooter_vehicle_prepared(SCOOTER, 1_000, Some(Handle::ZERO));
+        let deliver = t.on_scooter_vehicle_prepared(NEW_CAR, 1_020, Some(Handle::ZERO));
+        assert!(!deliver.is_repair);
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            NEW_CAR
+        );
+
+        // Window 2: enable Option 3 and call Scooter Bros on foot to repair NEW_CAR.
+        t.only_when_inside.store(true, Ordering::Relaxed);
+        t.on_scooter_vehicle_prepared(SCOOTER, 10_000, Some(Handle::ZERO));
+        let repair = t.on_scooter_vehicle_prepared(NEW_CAR, 10_020, Some(Handle::ZERO));
+        assert!(repair.is_repair);
+        assert!(!t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_1_off_does_not_keep_player_in_repaired_car_even_with_option_2_on() {
+        let t = active_tracker();
+        t.stay_in_vehicle.store(false, Ordering::Relaxed);
+        t.auto_enter.store(true, Ordering::Relaxed);
+        t.observe_player_vehicle(MY_CAR, 500);
+
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Some(MY_CAR));
+        t.blacklist_npc_vehicle(SCOOTER);
+        let repair = t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Some(MY_CAR));
+        assert!(repair.is_repair);
+        assert!(!t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
     fn auto_enters_newly_delivered_car_and_skips_blacklisted_scooter() {
         let t = active_tracker();
+        t.only_when_inside.store(false, Ordering::Relaxed);
         t.blacklist_npc_vehicle(SCOOTER);
         t.on_scooter_vehicle_prepared(SCOOTER, 1_000, Some(Handle::ZERO));
         t.on_scooter_vehicle_prepared(NEW_CAR, 1_050, Some(Handle::ZERO));
@@ -1259,6 +1774,7 @@ mod tests {
     #[test]
     fn skips_vehicle_driven_by_npc() {
         let t = active_tracker();
+        t.only_when_inside.store(false, Ordering::Relaxed);
         t.on_scooter_vehicle_prepared(SCOOTER, 1_000, Some(Handle::ZERO));
         t.on_scooter_vehicle_prepared(NEW_CAR, 1_050, Some(Handle::ZERO));
 

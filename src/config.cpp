@@ -94,7 +94,7 @@ void Config::SaveDefault(const std::filesystem::path& iniPath) const {
          << "Enabled=true\n"
          << "DebugLog=false\n\n"
          << "[VehicleBehavior]\n"
-         << "; Only activate stay-in-vehicle behavior when the player is already inside a vehicle\n"
+         << "; Only keep or warp the player into a vehicle when already inside one when calling Scooter Bros\n"
          << "OnlyWhenInsideVehicle=true\n"
          << "; Automatically enter the newly delivered vehicle when calling Scooter Bros\n"
          << "AutoEnterVehicleOnCall=true\n"

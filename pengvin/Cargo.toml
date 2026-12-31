@@ -1,6 +1,6 @@
 [package]
 name = "better-scooter-bros"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Native Linux PengVIn mod keeping the player in their vehicle during Scooter Bros repairs and optionally auto-entering delivered cars."
 license = "MIT"

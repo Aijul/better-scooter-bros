@@ -39,8 +39,10 @@ struct GameNativeCallCtx {
 using GameNativeHandlerFn = void(GameNativeCallCtx*);
 
 constexpr uint64_t kScooterWindowMs = 4000ULL;
+constexpr uint64_t kBaselineBucketMs = 1500ULL;
 constexpr std::size_t kMaxCandidates = 4;
 constexpr std::size_t kBlacklistSize = 8;
+constexpr std::size_t kPreexistingSize = 16;
 
 vise::Host g_host(nullptr);
 vise_handle_t g_tickHandle{};
@@ -68,21 +70,40 @@ std::atomic<uint64_t> g_playerPedLo{0};
 std::atomic<uint64_t> g_playerPedHi{0};
 std::atomic<uint64_t> g_playerVehLo{0};
 std::atomic<uint64_t> g_playerVehHi{0};
+std::atomic<uint64_t> g_lastPlayerVehLo{0};
+std::atomic<uint64_t> g_lastPlayerVehHi{0};
 
-// Snapshot of Jason's vehicle before Scooter Bros triggered, plus prepared candidates.
+// Snapshot of the player's vehicle before Scooter Bros triggered, plus prepared candidates.
 std::atomic<uint64_t> g_vehBeforeScooterLo{0};
 std::atomic<uint64_t> g_vehBeforeScooterHi{0};
+std::atomic<uint64_t> g_lastVehBeforeScooterLo{0};
+std::atomic<uint64_t> g_lastVehBeforeScooterHi{0};
 std::atomic<bool> g_wasInVehicleAtScooter{false};
 std::atomic<uint64_t> g_scooterWindowUntilMs{0};
+std::atomic<bool> g_windowIsRepair{false};
 
 std::array<std::atomic<uint64_t>, kMaxCandidates> g_candLo{};
 std::array<std::atomic<uint64_t>, kMaxCandidates> g_candHi{};
+std::array<std::atomic<bool>, kMaxCandidates> g_candIsRepair{};
 std::atomic<uint32_t> g_candCount{0};
 
-// Ring buffer of NPC-owned vehicles (e.g. Scooter Bros' own scooter) that Jason must NEVER be warped onto.
+// Ring buffer of NPC-owned vehicles (e.g. Scooter Bros' own scooter) that the player must NEVER be warped onto.
 std::array<std::atomic<uint64_t>, kBlacklistSize> g_npcVehLo{};
 std::array<std::atomic<uint64_t>, kBlacklistSize> g_npcVehHi{};
 std::atomic<uint32_t> g_npcVehWriteIdx{0};
+
+// Ring buffer of vehicles known to have existed before the current Scooter Bros window.
+std::array<std::atomic<uint64_t>, kPreexistingSize> g_preexistingVehLo{};
+std::array<std::atomic<uint64_t>, kPreexistingSize> g_preexistingVehHi{};
+std::atomic<uint32_t> g_preexistingWriteIdx{0};
+
+// 1.5s-3.0s lagged high-water mark of the 32-bit creation counter in entity handle `hi`.
+std::atomic<uint32_t> g_seqHandleTag{0};
+std::atomic<uint64_t> g_seqBucketStartMs{0};
+std::atomic<uint32_t> g_seqCurrentMax{0};
+std::atomic<uint32_t> g_seqStagedMax{0};
+std::atomic<uint32_t> g_seqLaggedBaseline{0};
+std::atomic<uint32_t> g_windowBaselineSeq{0};
 
 std::atomic<bool> g_pendingSeatConfirm{false};
 std::atomic<uint32_t> g_blockedTeleportCount{0};
@@ -117,10 +138,105 @@ std::string FormatHex64(uint64_t value) {
     return oss.str();
 }
 
+constexpr uint32_t HandleTag(uint64_t hi) noexcept {
+    return static_cast<uint32_t>(hi >> 48);
+}
+
+constexpr uint32_t HandleSeq(uint64_t hi) noexcept {
+    return static_cast<uint32_t>(hi & 0xFFFFFFFFULL);
+}
+
+constexpr bool SeqGt(uint32_t a, uint32_t b) noexcept {
+    return b == 0u || static_cast<int32_t>(a - b) > 0;
+}
+
+constexpr bool SeqLe(uint32_t a, uint32_t b) noexcept {
+    return b != 0u && static_cast<int32_t>(a - b) <= 0;
+}
+
 bool MatchesPlayerPed(uint64_t lo, uint64_t hi) noexcept {
     const uint64_t pLo = g_playerPedLo.load(std::memory_order_acquire);
     const uint64_t pHi = g_playerPedHi.load(std::memory_order_acquire);
     return (pLo != 0 || pHi != 0) && lo == pLo && hi == pHi;
+}
+
+bool IsPreexistingVehicle(uint64_t vehLo, uint64_t vehHi) noexcept {
+    if (vehLo == 0 && vehHi == 0) return false;
+    for (std::size_t i = 0; i < kPreexistingSize; ++i) {
+        if (g_preexistingVehLo[i].load(std::memory_order_acquire) == vehLo &&
+            g_preexistingVehHi[i].load(std::memory_order_acquire) == vehHi) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void RecordPreexistingVehicle(uint64_t vehLo, uint64_t vehHi) noexcept {
+    if ((vehLo == 0 && vehHi == 0) || IsPreexistingVehicle(vehLo, vehHi)) return;
+    const uint32_t slot = g_preexistingWriteIdx.fetch_add(1, std::memory_order_acq_rel) % kPreexistingSize;
+    g_preexistingVehLo[slot].store(vehLo, std::memory_order_release);
+    g_preexistingVehHi[slot].store(vehHi, std::memory_order_release);
+}
+
+void ObserveWorldHandle(uint64_t lo, uint64_t hi, uint64_t now) noexcept {
+    if (lo == 0 && hi == 0) return;
+    const uint32_t tag = g_seqHandleTag.load(std::memory_order_acquire);
+    if (tag == 0u || HandleTag(hi) != tag) return;
+    const uint32_t seq = HandleSeq(hi);
+    if (seq == 0u) return;
+    if (now <= g_scooterWindowUntilMs.load(std::memory_order_acquire)) return;
+
+    uint32_t cur = g_seqCurrentMax.load(std::memory_order_acquire);
+    while (SeqGt(seq, cur)) {
+        if (g_seqCurrentMax.compare_exchange_weak(cur, seq, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            break;
+        }
+    }
+
+    uint64_t start = g_seqBucketStartMs.load(std::memory_order_acquire);
+    if (start == 0ULL) {
+        uint64_t expected = 0ULL;
+        g_seqBucketStartMs.compare_exchange_strong(expected, now, std::memory_order_acq_rel, std::memory_order_acquire);
+        return;
+    }
+
+    if (now >= start && (now - start) >= kBaselineBucketMs) {
+        if (g_seqBucketStartMs.compare_exchange_strong(start, now, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            const uint32_t staged = g_seqStagedMax.load(std::memory_order_acquire);
+            if (staged != 0u) {
+                g_seqLaggedBaseline.store(staged, std::memory_order_release);
+            }
+            const uint32_t latest = g_seqCurrentMax.load(std::memory_order_acquire);
+            if (latest != 0u) {
+                g_seqStagedMax.store(latest, std::memory_order_release);
+            }
+        }
+    }
+}
+
+void ObservePlayerPed(uint64_t lo, uint64_t hi, uint64_t now) noexcept {
+    if (lo == 0 && hi == 0) return;
+    g_playerPedLo.store(lo, std::memory_order_release);
+    g_playerPedHi.store(hi, std::memory_order_release);
+    const uint32_t tag = HandleTag(hi);
+    if (tag != 0u) {
+        uint32_t expected = 0u;
+        g_seqHandleTag.compare_exchange_strong(expected, tag, std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+    ObserveWorldHandle(lo, hi, now);
+}
+
+void ObservePlayerVehicle(uint64_t lo, uint64_t hi, uint64_t now) noexcept {
+    g_playerVehLo.store(lo, std::memory_order_release);
+    g_playerVehHi.store(hi, std::memory_order_release);
+    if (lo != 0 || hi != 0) {
+        g_lastPlayerVehLo.store(lo, std::memory_order_release);
+        g_lastPlayerVehHi.store(hi, std::memory_order_release);
+        if (now > g_scooterWindowUntilMs.load(std::memory_order_acquire)) {
+            RecordPreexistingVehicle(lo, hi);
+        }
+        ObserveWorldHandle(lo, hi, now);
+    }
 }
 
 void BlacklistNpcVehicle(uint64_t vehLo, uint64_t vehHi) noexcept {
@@ -128,6 +244,23 @@ void BlacklistNpcVehicle(uint64_t vehLo, uint64_t vehHi) noexcept {
     const uint32_t slot = g_npcVehWriteIdx.fetch_add(1, std::memory_order_acq_rel) % kBlacklistSize;
     g_npcVehLo[slot].store(vehLo, std::memory_order_release);
     g_npcVehHi[slot].store(vehHi, std::memory_order_release);
+
+    const uint32_t count = g_candCount.load(std::memory_order_acquire);
+    bool anyRepair = false;
+    bool matchedCand = false;
+    for (uint32_t i = 0; i < count && i < kMaxCandidates; ++i) {
+        if (g_candLo[i].load(std::memory_order_acquire) == vehLo &&
+            g_candHi[i].load(std::memory_order_acquire) == vehHi) {
+            g_candIsRepair[i].store(false, std::memory_order_release);
+            matchedCand = true;
+        }
+        if (g_candIsRepair[i].load(std::memory_order_acquire)) {
+            anyRepair = true;
+        }
+    }
+    if (matchedCand) {
+        g_windowIsRepair.store(anyRepair, std::memory_order_release);
+    }
 }
 
 bool IsVehicleBlacklistedAsNpc(uint64_t vehLo, uint64_t vehHi) noexcept {
@@ -140,6 +273,49 @@ bool IsVehicleBlacklistedAsNpc(uint64_t vehLo, uint64_t vehHi) noexcept {
     return false;
 }
 
+bool IsExistingRepairCandidate(uint64_t vehLo, uint64_t vehHi) noexcept {
+    if (vehLo == 0 && vehHi == 0) return false;
+    const uint64_t prevLo = g_vehBeforeScooterLo.load(std::memory_order_acquire);
+    const uint64_t prevHi = g_vehBeforeScooterHi.load(std::memory_order_acquire);
+    if ((prevLo != 0 || prevHi != 0) && vehLo == prevLo && vehHi == prevHi) {
+        return true;
+    }
+    const uint64_t lastLo = g_lastVehBeforeScooterLo.load(std::memory_order_acquire);
+    const uint64_t lastHi = g_lastVehBeforeScooterHi.load(std::memory_order_acquire);
+    if ((lastLo != 0 || lastHi != 0) && vehLo == lastLo && vehHi == lastHi) {
+        return true;
+    }
+    if (IsPreexistingVehicle(vehLo, vehHi)) {
+        return true;
+    }
+    const uint32_t tag = g_seqHandleTag.load(std::memory_order_acquire);
+    const uint32_t baseline = g_windowBaselineSeq.load(std::memory_order_acquire);
+    if (tag != 0u && baseline != 0u && HandleTag(vehHi) == tag) {
+        return SeqLe(HandleSeq(vehHi), baseline);
+    }
+    return false;
+}
+
+bool ShouldInterceptScooterExit() noexcept {
+    if (!g_pluginActive.load(std::memory_order_acquire)) return false;
+    if (g_isMissionActive.load(std::memory_order_relaxed)) return false;
+    if (GetTickCount64() > g_scooterWindowUntilMs.load(std::memory_order_acquire)) return false;
+
+    // Option 3: When enabled, never intercept or warp if the player was on foot
+    // when calling Scooter Bros (applies to both repairs and vehicle deliveries).
+    if (g_onlyWhenInsideVehicle.load(std::memory_order_relaxed) &&
+        !g_wasInVehicleAtScooter.load(std::memory_order_acquire)) {
+        return false;
+    }
+
+    const bool stayInCar = g_stayInVehicleEnabled.load(std::memory_order_relaxed);
+    if (g_windowIsRepair.load(std::memory_order_acquire)) {
+        return stayInCar;
+    }
+
+    return stayInCar || g_autoEnterEnabled.load(std::memory_order_relaxed);
+}
+
 void OnScooterVehiclePrepared(uint64_t vehLo, uint64_t vehHi) noexcept {
     if (!g_pluginActive.load(std::memory_order_acquire)) return;
     if (g_isMissionActive.load(std::memory_order_relaxed)) return;
@@ -149,49 +325,61 @@ void OnScooterVehiclePrepared(uint64_t vehLo, uint64_t vehHi) noexcept {
     const uint64_t prevUntil = g_scooterWindowUntilMs.load(std::memory_order_acquire);
 
     if (now > prevUntil) {
+        const uint32_t oldCount = g_candCount.load(std::memory_order_acquire);
+        for (uint32_t i = 0; i < oldCount && i < kMaxCandidates; ++i) {
+            const uint64_t oldLo = g_candLo[i].load(std::memory_order_acquire);
+            const uint64_t oldHi = g_candHi[i].load(std::memory_order_acquire);
+            if ((oldLo != 0 || oldHi != 0) && !IsVehicleBlacklistedAsNpc(oldLo, oldHi)) {
+                RecordPreexistingVehicle(oldLo, oldHi);
+            }
+            g_candIsRepair[i].store(false, std::memory_order_release);
+        }
+
         const uint64_t pVehLo = g_playerVehLo.load(std::memory_order_acquire);
         const uint64_t pVehHi = g_playerVehHi.load(std::memory_order_acquire);
+        const bool inVeh = (pVehLo != 0 || pVehHi != 0);
+        const uint64_t lastLo = inVeh ? pVehLo : g_lastPlayerVehLo.load(std::memory_order_acquire);
+        const uint64_t lastHi = inVeh ? pVehHi : g_lastPlayerVehHi.load(std::memory_order_acquire);
         g_vehBeforeScooterLo.store(pVehLo, std::memory_order_release);
         g_vehBeforeScooterHi.store(pVehHi, std::memory_order_release);
-        g_wasInVehicleAtScooter.store(pVehLo != 0 || pVehHi != 0, std::memory_order_release);
+        g_lastVehBeforeScooterLo.store(lastLo, std::memory_order_release);
+        g_lastVehBeforeScooterHi.store(lastHi, std::memory_order_release);
+        g_wasInVehicleAtScooter.store(inVeh, std::memory_order_release);
+        g_windowBaselineSeq.store(g_seqLaggedBaseline.load(std::memory_order_acquire), std::memory_order_release);
+        g_windowIsRepair.store(false, std::memory_order_release);
         g_candCount.store(0, std::memory_order_release);
     }
 
+    const bool isRepair = !IsVehicleBlacklistedAsNpc(vehLo, vehHi) && IsExistingRepairCandidate(vehLo, vehHi);
+
     const uint32_t count = g_candCount.load(std::memory_order_acquire);
+    bool found = false;
     for (uint32_t i = 0; i < count && i < kMaxCandidates; ++i) {
         if (g_candLo[i].load(std::memory_order_acquire) == vehLo &&
             g_candHi[i].load(std::memory_order_acquire) == vehHi) {
-            g_scooterWindowUntilMs.store(now + kScooterWindowMs, std::memory_order_release);
-            return;
+            if (isRepair) {
+                g_candIsRepair[i].store(true, std::memory_order_release);
+            }
+            found = true;
+            break;
         }
     }
 
-    if (count < kMaxCandidates) {
+    if (!found && count < kMaxCandidates) {
         g_candLo[count].store(vehLo, std::memory_order_release);
         g_candHi[count].store(vehHi, std::memory_order_release);
+        g_candIsRepair[count].store(isRepair, std::memory_order_release);
         g_candCount.store(count + 1, std::memory_order_release);
     }
 
     g_scooterWindowUntilMs.store(now + kScooterWindowMs, std::memory_order_release);
-}
 
-bool ShouldInterceptScooterExit() noexcept {
-    if (!g_pluginActive.load(std::memory_order_acquire)) return false;
-    if (g_isMissionActive.load(std::memory_order_relaxed)) return false;
-    if (GetTickCount64() > g_scooterWindowUntilMs.load(std::memory_order_acquire)) return false;
-
-    if (g_autoEnterEnabled.load(std::memory_order_relaxed)) {
-        return true;
-    }
-
-    if (g_stayInVehicleEnabled.load(std::memory_order_relaxed)) {
-        if (!g_onlyWhenInsideVehicle.load(std::memory_order_relaxed)) {
-            return true;
+    if (isRepair) {
+        g_windowIsRepair.store(true, std::memory_order_release);
+        if (!ShouldInterceptScooterExit()) {
+            g_pendingSeatConfirm.store(false, std::memory_order_release);
         }
-        return g_wasInVehicleAtScooter.load(std::memory_order_acquire);
     }
-
-    return false;
 }
 
 // --- Read-only Scooter Bros player-vehicle prep hooks (never fired on Scooter Bros' own scooter) ---
@@ -220,14 +408,24 @@ void DetourSetVehicleTyreFixed(GameNativeCallCtx* ctx) {
 // --- NPC scooter blacklist hooks ---
 
 void DetourTaskEnterVehicle(GameNativeCallCtx* ctx) {
-    if (ctx && ctx->args && ctx->arg_count >= 4 && !MatchesPlayerPed(ctx->args[0], ctx->args[1])) {
-        BlacklistNpcVehicle(ctx->args[2], ctx->args[3]);
+    if (ctx && ctx->args && ctx->arg_count >= 4) {
+        const uint64_t now = GetTickCount64();
+        if (MatchesPlayerPed(ctx->args[0], ctx->args[1])) {
+            ObservePlayerVehicle(ctx->args[2], ctx->args[3], now);
+        } else {
+            ObserveWorldHandle(ctx->args[0], ctx->args[1], now);
+            ObserveWorldHandle(ctx->args[2], ctx->args[3], now);
+            BlacklistNpcVehicle(ctx->args[2], ctx->args[3]);
+        }
     }
     if (g_origTaskEnterVehicle) g_origTaskEnterVehicle(ctx);
 }
 
 void DetourTaskVehDriveToDest(GameNativeCallCtx* ctx) {
     if (ctx && ctx->args && ctx->arg_count >= 4 && !MatchesPlayerPed(ctx->args[0], ctx->args[1])) {
+        const uint64_t now = GetTickCount64();
+        ObserveWorldHandle(ctx->args[0], ctx->args[1], now);
+        ObserveWorldHandle(ctx->args[2], ctx->args[3], now);
         BlacklistNpcVehicle(ctx->args[2], ctx->args[3]);
     }
     if (g_origTaskVehDriveToDest) g_origTaskVehDriveToDest(ctx);
@@ -286,8 +484,14 @@ vise::NativeHandle ChooseBestTargetVehicle(vise::game::NativeInvoker inv, vise::
     const bool onlyWhenInside = g_onlyWhenInsideVehicle.load(std::memory_order_relaxed);
     const bool wasInVeh = g_wasInVehicleAtScooter.load(std::memory_order_acquire);
 
+    // Option 3 hard gate: never warp the player into any vehicle when calling Scooter Bros from on foot.
+    if (onlyWhenInside && !wasInVeh) {
+        return {};
+    }
+
     const uint32_t count = g_candCount.load(std::memory_order_acquire);
     vise::NativeHandle repairedCurrentVeh{};
+    vise::NativeHandle repairedExistingVeh{};
     vise::NativeHandle newDeliveredVeh{};
 
     for (uint32_t i = 0; i < count && i < kMaxCandidates; ++i) {
@@ -303,23 +507,40 @@ vise::NativeHandle ChooseBestTargetVehicle(vise::game::NativeInvoker inv, vise::
 
         if (prevVeh.valid() && cand == prevVeh) {
             repairedCurrentVeh = cand;
+        } else if (g_candIsRepair[i].load(std::memory_order_acquire) ||
+                   IsExistingRepairCandidate(cand.lo, cand.hi)) {
+            if (!repairedExistingVeh.valid()) {
+                repairedExistingVeh = cand;
+            }
         } else if (!newDeliveredVeh.valid()) {
             newDeliveredVeh = cand;
         }
     }
 
-    // 1. If Jason's CURRENT car was the one repaired by Scooter Bros, ALWAYS keep him in HIS car!
-    if (stayInCar && (!onlyWhenInside || wasInVeh) && repairedCurrentVeh.valid()) {
-        return repairedCurrentVeh;
+    // 1. Repair of an existing vehicle: governed by Option 1 (StayInVehicleDuringRepair).
+    const vise::NativeHandle repairedVeh = repairedCurrentVeh.valid() ? repairedCurrentVeh : repairedExistingVeh;
+    if (repairedVeh.valid() || g_windowIsRepair.load(std::memory_order_acquire)) {
+        if (stayInCar) {
+            if (repairedVeh.valid()) {
+                return repairedVeh;
+            }
+            if (prevVeh.valid()) {
+                const vise::game::Vehicle v(inv, prevVeh);
+                if (v.exists() && IsVehicleFreeOfNpcDriver(inv, prevVeh, playerPed)) {
+                    return prevVeh;
+                }
+            }
+        }
+        return {};
     }
 
-    // 2. Otherwise, if a NEW car was delivered (not an NPC scooter) and AutoEnterVehicleOnCall is on -> enter it.
+    // 2. Otherwise, if a new vehicle was delivered (not an NPC scooter) and AutoEnterVehicleOnCall is on -> enter it.
     if (autoEnter && newDeliveredVeh.valid()) {
         return newDeliveredVeh;
     }
 
-    // 3. Fallback: keep Jason in his previous car if he was seated and it still exists.
-    if (stayInCar && (!onlyWhenInside || wasInVeh) && prevVeh.valid()) {
+    // 3. Fallback: keep the player in their previous vehicle if seated and no new car replaced it.
+    if (stayInCar && !newDeliveredVeh.valid() && prevVeh.valid()) {
         const vise::game::Vehicle v(inv, prevVeh);
         if (v.exists() && IsVehicleFreeOfNpcDriver(inv, prevVeh, playerPed)) {
             return prevVeh;
@@ -343,10 +564,12 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     }
 
     const auto currentVeh = player.current_vehicle(false);
-    g_playerPedLo.store(ped.lo, std::memory_order_release);
-    g_playerPedHi.store(ped.hi, std::memory_order_release);
-    g_playerVehLo.store(currentVeh.valid() ? currentVeh.handle().lo : 0ULL, std::memory_order_release);
-    g_playerVehHi.store(currentVeh.valid() ? currentVeh.handle().hi : 0ULL, std::memory_order_release);
+    const uint64_t now = GetTickCount64();
+    ObservePlayerPed(ped.lo, ped.hi, now);
+    ObservePlayerVehicle(
+        currentVeh.valid() ? currentVeh.handle().lo : 0ULL,
+        currentVeh.valid() ? currentVeh.handle().hi : 0ULL,
+        now);
 
     if (g_pendingSeatConfirm.load(std::memory_order_acquire)) {
         g_seatConfirmElapsed += dt;
@@ -406,7 +629,7 @@ void RegisterHookLogged(
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_pluginsDir = ResolvePluginsDirectory();
     bsb::Logger::Instance().Initialize(g_pluginsDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.8.0 initializing...");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.8.1 initializing...");
 
     if (!host || !info) return VISE_ERR_INVALID_ARG;
     if (host->abi_major != VISE_ABI_MAJOR) return VISE_ERR_ABI_MISMATCH;
@@ -425,7 +648,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name = vise::view("Better Scooter Bros");
-    info->version = vise::view("0.8.0");
+    info->version = vise::view("0.8.1");
     info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
@@ -452,7 +675,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     g_host = api;
     g_pluginActive.store(true, std::memory_order_release);
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.8.0 loaded.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.8.1 loaded.");
     return VISE_OK;
 }
 
@@ -467,7 +690,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         }
     }
     (void)g_host.unregister_tick(g_tickHandle);
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.8.0 unloaded.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.8.1 unloaded.");
     g_host = vise::Host(nullptr);
 
     bsb::Logger::Instance().Info("Better Scooter Bros shut down cleanly.");

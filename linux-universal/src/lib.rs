@@ -1,4 +1,4 @@
-//! Universal standalone Linux x86-64 edition of Better Scooter Bros (`v0.8.0`).
+//! Universal standalone Linux x86-64 edition of Better Scooter Bros (`v0.8.1`).
 //!
 //! Zero launcher or ABI dependency: load via `LD_PRELOAD=/path/to/libbetter_scooter_bros_universal.so`
 //! or any generic Linux `.so` loader. Automatically detects the mapped `1.0.2.1` title image in
@@ -48,9 +48,11 @@ const RVA_CLEAR_PED_TASKS: usize = 0x044B_D630;
 const RVA_TASK_WARP_PED_INTO_VEHICLE: usize = 0x04BF_A240;
 
 const SCOOTER_WINDOW_MS: u64 = 4_000;
+const BASELINE_BUCKET_MS: u64 = 1_500;
 const DRIVER_SEAT: u64 = (-1i64) as u64;
 const MAX_CANDIDATES: usize = 4;
 const BLACKLIST_SIZE: usize = 8;
+const PREEXISTING_SIZE: usize = 16;
 
 #[repr(C)]
 struct GameNativeCallCtx {
@@ -112,6 +114,13 @@ impl AtomicHandle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PrepOutcome {
+    opened_new_window: bool,
+    is_repair: bool,
+    became_repair: bool,
+}
+
 struct ScooterTracker {
     active: AtomicBool,
     enabled: AtomicBool,
@@ -121,15 +130,29 @@ struct ScooterTracker {
     debug_log: AtomicBool,
 
     player_ped: AtomicHandle,
+    last_player_veh: AtomicHandle,
     veh_before_scooter: AtomicHandle,
+    last_veh_before_scooter: AtomicHandle,
     was_in_vehicle_at_scooter: AtomicBool,
     scooter_window_until_ms: AtomicU64,
+    window_is_repair: AtomicBool,
 
     cand: [AtomicHandle; MAX_CANDIDATES],
+    cand_is_repair: [AtomicBool; MAX_CANDIDATES],
     cand_count: AtomicU32,
 
     npc_veh: [AtomicHandle; BLACKLIST_SIZE],
     npc_veh_write_idx: AtomicU32,
+
+    known_preexisting_veh: [AtomicHandle; PREEXISTING_SIZE],
+    known_preexisting_write_idx: AtomicU32,
+
+    seq_handle_tag: AtomicU32,
+    seq_bucket_start_ms: AtomicU64,
+    seq_current_max: AtomicU32,
+    seq_staged_max: AtomicU32,
+    seq_lagged_baseline: AtomicU32,
+    window_baseline_seq: AtomicU32,
 }
 
 impl ScooterTracker {
@@ -143,16 +166,50 @@ impl ScooterTracker {
             debug_log: AtomicBool::new(false),
 
             player_ped: AtomicHandle::new(),
+            last_player_veh: AtomicHandle::new(),
             veh_before_scooter: AtomicHandle::new(),
+            last_veh_before_scooter: AtomicHandle::new(),
             was_in_vehicle_at_scooter: AtomicBool::new(false),
             scooter_window_until_ms: AtomicU64::new(0),
+            window_is_repair: AtomicBool::new(false),
 
             cand: [const { AtomicHandle::new() }; MAX_CANDIDATES],
+            cand_is_repair: [const { AtomicBool::new(false) }; MAX_CANDIDATES],
             cand_count: AtomicU32::new(0),
 
             npc_veh: [const { AtomicHandle::new() }; BLACKLIST_SIZE],
             npc_veh_write_idx: AtomicU32::new(0),
+
+            known_preexisting_veh: [const { AtomicHandle::new() }; PREEXISTING_SIZE],
+            known_preexisting_write_idx: AtomicU32::new(0),
+
+            seq_handle_tag: AtomicU32::new(0),
+            seq_bucket_start_ms: AtomicU64::new(0),
+            seq_current_max: AtomicU32::new(0),
+            seq_staged_max: AtomicU32::new(0),
+            seq_lagged_baseline: AtomicU32::new(0),
+            window_baseline_seq: AtomicU32::new(0),
         }
+    }
+
+    #[inline]
+    const fn handle_tag(h: Handle) -> u32 {
+        (h.hi >> 48) as u32
+    }
+
+    #[inline]
+    const fn handle_seq(h: Handle) -> u32 {
+        (h.hi & 0xFFFF_FFFF) as u32
+    }
+
+    #[inline]
+    const fn seq_gt(a: u32, b: u32) -> bool {
+        b == 0 || (a.wrapping_sub(b) as i32) > 0
+    }
+
+    #[inline]
+    const fn seq_le(a: u32, b: u32) -> bool {
+        b != 0 && (a.wrapping_sub(b) as i32) <= 0
     }
 
     fn apply_config(&self, cfg: &Config) {
@@ -171,52 +228,234 @@ impl ScooterTracker {
         ped.valid() && ped == handle
     }
 
+    fn observe_player_ped(&self, ped: Handle, now_ms: u64) {
+        if !ped.valid() {
+            return;
+        }
+        self.player_ped.store(ped);
+        let tag = Self::handle_tag(ped);
+        if tag != 0 {
+            let _ = self
+                .seq_handle_tag
+                .compare_exchange(0, tag, Ordering::AcqRel, Ordering::Acquire);
+        }
+        self.observe_world_handle(ped, now_ms);
+    }
+
+    fn observe_player_vehicle(&self, veh: Handle, now_ms: u64) {
+        if veh.valid() {
+            self.last_player_veh.store(veh);
+            if now_ms > self.scooter_window_until_ms.load(Ordering::Acquire) {
+                self.record_preexisting_vehicle(veh);
+            }
+            self.observe_world_handle(veh, now_ms);
+        }
+    }
+
+    fn observe_world_handle(&self, h: Handle, now_ms: u64) {
+        if !h.valid() {
+            return;
+        }
+        let tag = self.seq_handle_tag.load(Ordering::Acquire);
+        if tag == 0 || Self::handle_tag(h) != tag {
+            return;
+        }
+        let seq = Self::handle_seq(h);
+        if seq == 0 {
+            return;
+        }
+        if now_ms <= self.scooter_window_until_ms.load(Ordering::Acquire) {
+            return;
+        }
+
+        let mut cur = self.seq_current_max.load(Ordering::Acquire);
+        while Self::seq_gt(seq, cur) {
+            match self.seq_current_max.compare_exchange_weak(
+                cur,
+                seq,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+
+        let start = self.seq_bucket_start_ms.load(Ordering::Acquire);
+        if start == 0 {
+            let _ = self.seq_bucket_start_ms.compare_exchange(
+                0,
+                now_ms,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            return;
+        }
+
+        if now_ms.saturating_sub(start) >= BASELINE_BUCKET_MS
+            && self
+                .seq_bucket_start_ms
+                .compare_exchange(start, now_ms, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
+            let staged = self.seq_staged_max.load(Ordering::Acquire);
+            if staged != 0 {
+                self.seq_lagged_baseline.store(staged, Ordering::Release);
+            }
+            let latest = self.seq_current_max.load(Ordering::Acquire);
+            if latest != 0 {
+                self.seq_staged_max.store(latest, Ordering::Release);
+            }
+        }
+    }
+
+    fn record_preexisting_vehicle(&self, veh: Handle) {
+        if !veh.valid() || self.is_preexisting_vehicle(veh) {
+            return;
+        }
+        let slot = (self
+            .known_preexisting_write_idx
+            .fetch_add(1, Ordering::AcqRel) as usize)
+            % PREEXISTING_SIZE;
+        self.known_preexisting_veh[slot].store(veh);
+    }
+
+    fn is_preexisting_vehicle(&self, veh: Handle) -> bool {
+        veh.valid()
+            && self
+                .known_preexisting_veh
+                .iter()
+                .any(|slot| slot.load() == veh)
+    }
+
     fn blacklist_npc_vehicle(&self, veh: Handle) {
         if !veh.valid() {
             return;
         }
         let slot = (self.npc_veh_write_idx.fetch_add(1, Ordering::AcqRel) as usize) % BLACKLIST_SIZE;
         self.npc_veh[slot].store(veh);
+
+        let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
+        let mut any_repair = false;
+        let mut matched_cand = false;
+        for i in 0..count {
+            if self.cand[i].load() == veh {
+                self.cand_is_repair[i].store(false, Ordering::Release);
+                matched_cand = true;
+            }
+            if self.cand_is_repair[i].load(Ordering::Acquire) {
+                any_repair = true;
+            }
+        }
+        if matched_cand {
+            self.window_is_repair.store(any_repair, Ordering::Release);
+        }
     }
 
     fn is_vehicle_blacklisted_as_npc(&self, veh: Handle) -> bool {
         self.npc_veh.iter().any(|slot| slot.load() == veh)
     }
 
-    fn on_scooter_vehicle_prepared(&self, veh: Handle, now_ms: u64, cur_veh: Handle) -> bool {
-        if !self.active.load(Ordering::Acquire) || !self.enabled.load(Ordering::Relaxed) {
-            return false;
-        }
+    fn is_existing_repair_candidate(&self, veh: Handle) -> bool {
         if !veh.valid() {
             return false;
+        }
+        let prev_veh = self.veh_before_scooter.load();
+        if prev_veh.valid() && veh == prev_veh {
+            return true;
+        }
+        let last_veh = self.last_veh_before_scooter.load();
+        if last_veh.valid() && veh == last_veh {
+            return true;
+        }
+        if self.is_preexisting_vehicle(veh) {
+            return true;
+        }
+        let tag = self.seq_handle_tag.load(Ordering::Acquire);
+        let baseline = self.window_baseline_seq.load(Ordering::Acquire);
+        if tag != 0 && baseline != 0 && Self::handle_tag(veh) == tag {
+            return Self::seq_le(Self::handle_seq(veh), baseline);
+        }
+        false
+    }
+
+    fn on_scooter_vehicle_prepared(
+        &self,
+        veh: Handle,
+        now_ms: u64,
+        cur_veh: Handle,
+    ) -> PrepOutcome {
+        if !self.active.load(Ordering::Acquire) || !self.enabled.load(Ordering::Relaxed) {
+            return PrepOutcome::default();
+        }
+        if !veh.valid() {
+            return PrepOutcome::default();
         }
 
         let prev_until = self.scooter_window_until_ms.load(Ordering::Acquire);
         let opened_new_window = now_ms > prev_until;
         if opened_new_window {
+            let old_count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
+            for i in 0..old_count {
+                let prev_cand = self.cand[i].load();
+                if prev_cand.valid() && !self.is_vehicle_blacklisted_as_npc(prev_cand) {
+                    self.record_preexisting_vehicle(prev_cand);
+                }
+                self.cand_is_repair[i].store(false, Ordering::Release);
+            }
+
+            let last_veh = if cur_veh.valid() {
+                cur_veh
+            } else {
+                self.last_player_veh.load()
+            };
             self.veh_before_scooter.store(cur_veh);
+            self.last_veh_before_scooter.store(last_veh);
             self.was_in_vehicle_at_scooter
                 .store(cur_veh.valid(), Ordering::Release);
+            self.window_baseline_seq.store(
+                self.seq_lagged_baseline.load(Ordering::Acquire),
+                Ordering::Release,
+            );
+            self.window_is_repair.store(false, Ordering::Release);
             self.cand_count.store(0, Ordering::Release);
         }
 
+        let is_repair =
+            !self.is_vehicle_blacklisted_as_npc(veh) && self.is_existing_repair_candidate(veh);
+        let mut became_repair = false;
+
         let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
-        for slot in &self.cand[..count] {
+        let mut found_idx = None;
+        for (i, slot) in self.cand[..count].iter().enumerate() {
             if slot.load() == veh {
-                self.scooter_window_until_ms
-                    .store(now_ms.saturating_add(SCOOTER_WINDOW_MS), Ordering::Release);
-                return opened_new_window;
+                found_idx = Some(i);
+                break;
             }
         }
 
-        if count < MAX_CANDIDATES {
+        if let Some(i) = found_idx {
+            if is_repair {
+                self.cand_is_repair[i].store(true, Ordering::Release);
+            }
+        } else if count < MAX_CANDIDATES {
             self.cand[count].store(veh);
+            self.cand_is_repair[count].store(is_repair, Ordering::Release);
             self.cand_count.store((count + 1) as u32, Ordering::Release);
         }
 
         self.scooter_window_until_ms
             .store(now_ms.saturating_add(SCOOTER_WINDOW_MS), Ordering::Release);
-        opened_new_window
+
+        if is_repair {
+            became_repair = !self.window_is_repair.swap(true, Ordering::AcqRel);
+        }
+
+        PrepOutcome {
+            opened_new_window,
+            is_repair,
+            became_repair,
+        }
     }
 
     fn should_intercept_scooter_exit(&self, now_ms: u64) -> bool {
@@ -227,18 +466,20 @@ impl ScooterTracker {
             return false;
         }
 
-        if self.auto_enter.load(Ordering::Relaxed) {
-            return true;
+        // Option 3: When enabled, never intercept or warp if the player was on foot
+        // when calling Scooter Bros (applies to both repairs and vehicle deliveries).
+        if self.only_when_inside.load(Ordering::Relaxed)
+            && !self.was_in_vehicle_at_scooter.load(Ordering::Acquire)
+        {
+            return false;
         }
 
-        if self.stay_in_vehicle.load(Ordering::Relaxed) {
-            if !self.only_when_inside.load(Ordering::Relaxed) {
-                return true;
-            }
-            return self.was_in_vehicle_at_scooter.load(Ordering::Acquire);
+        let stay_in_car = self.stay_in_vehicle.load(Ordering::Relaxed);
+        if self.window_is_repair.load(Ordering::Acquire) {
+            return stay_in_car;
         }
 
-        false
+        stay_in_car || self.auto_enter.load(Ordering::Relaxed)
     }
 
     fn choose_best_target_vehicle(
@@ -253,6 +494,10 @@ impl ScooterTracker {
         let only_when_inside = self.only_when_inside.load(Ordering::Relaxed);
         let was_in_veh = self.was_in_vehicle_at_scooter.load(Ordering::Acquire);
 
+        if only_when_inside && !was_in_veh {
+            return Handle::ZERO;
+        }
+
         let mut is_free_of_npc = |veh: Handle| -> bool {
             if self.is_vehicle_blacklisted_as_npc(veh) {
                 return false;
@@ -263,10 +508,11 @@ impl ScooterTracker {
 
         let count = (self.cand_count.load(Ordering::Acquire) as usize).min(MAX_CANDIDATES);
         let mut repaired_current_veh = Handle::ZERO;
+        let mut repaired_existing_veh = Handle::ZERO;
         let mut new_delivered_veh = Handle::ZERO;
 
-        for slot in &self.cand[..count] {
-            let cand = slot.load();
+        for i in 0..count {
+            let cand = self.cand[i].load();
             if !cand.valid() || !does_exist(cand) {
                 continue;
             }
@@ -276,13 +522,32 @@ impl ScooterTracker {
 
             if prev_veh.valid() && cand == prev_veh {
                 repaired_current_veh = cand;
+            } else if self.cand_is_repair[i].load(Ordering::Acquire)
+                || self.is_existing_repair_candidate(cand)
+            {
+                if !repaired_existing_veh.valid() {
+                    repaired_existing_veh = cand;
+                }
             } else if !new_delivered_veh.valid() {
                 new_delivered_veh = cand;
             }
         }
 
-        if stay_in_car && (!only_when_inside || was_in_veh) && repaired_current_veh.valid() {
-            return repaired_current_veh;
+        let repaired_veh = if repaired_current_veh.valid() {
+            repaired_current_veh
+        } else {
+            repaired_existing_veh
+        };
+        if repaired_veh.valid() || self.window_is_repair.load(Ordering::Acquire) {
+            if stay_in_car {
+                if repaired_veh.valid() {
+                    return repaired_veh;
+                }
+                if prev_veh.valid() && does_exist(prev_veh) && is_free_of_npc(prev_veh) {
+                    return prev_veh;
+                }
+            }
+            return Handle::ZERO;
         }
 
         if auto_enter && new_delivered_veh.valid() {
@@ -290,7 +555,7 @@ impl ScooterTracker {
         }
 
         if stay_in_car
-            && (!only_when_inside || was_in_veh)
+            && !new_delivered_veh.valid()
             && prev_veh.valid()
             && does_exist(prev_veh)
             && is_free_of_npc(prev_veh)
@@ -520,11 +785,14 @@ impl Drop for ReentrancyGuard {
 
 fn handle_scooter_prep(veh: Handle, source: &'static str) {
     maybe_reload_ini();
+    let now = now_ms();
     let cur_veh = if let Some(_guard) = ReentrancyGuard::try_enter() {
         let ped = direct_player_ped_id();
         if ped.valid() {
-            TRACKER.player_ped.store(ped);
-            direct_get_vehicle_ped_is_using(ped)
+            TRACKER.observe_player_ped(ped, now);
+            let cur = direct_get_vehicle_ped_is_using(ped);
+            TRACKER.observe_player_vehicle(cur, now);
+            cur
         } else {
             Handle::ZERO
         }
@@ -532,16 +800,23 @@ fn handle_scooter_prep(veh: Handle, source: &'static str) {
         Handle::ZERO
     };
 
-    let opened = TRACKER.on_scooter_vehicle_prepared(veh, now_ms(), cur_veh);
-    if opened || TRACKER.debug_log.load(Ordering::Relaxed) {
+    let outcome = TRACKER.on_scooter_vehicle_prepared(veh, now, cur_veh);
+    if outcome.opened_new_window
+        || outcome.became_repair
+        || TRACKER.debug_log.load(Ordering::Relaxed)
+    {
         let prev = TRACKER.veh_before_scooter.load();
+        let last = TRACKER.last_veh_before_scooter.load();
         log_line(
             "INFO",
             &format!(
-                "Scooter prep ({source}): cand={:#018X} prevVeh={:#018X} wasInVeh={} newWin={opened}",
+                "Scooter prep ({source}): cand={:#018X} prevVeh={:#018X} lastVeh={:#018X} wasInVeh={} isRepair={} newWin={}",
                 veh.hi,
                 prev.hi,
+                last.hi,
                 TRACKER.was_in_vehicle_at_scooter.load(Ordering::Acquire),
+                outcome.is_repair,
+                outcome.opened_new_window,
             ),
         );
     }
@@ -595,8 +870,14 @@ extern "win64" fn detour_task_enter_veh(ctx: *mut GameNativeCallCtx) {
             if !c.args.is_null() && c.arg_count >= 4 {
                 let args = unsafe { std::slice::from_raw_parts(c.args, c.arg_count as usize) };
                 let ped = Handle::from_cells([args[0], args[1]]);
-                if !TRACKER.matches_player_ped(ped) {
-                    TRACKER.blacklist_npc_vehicle(Handle::from_cells([args[2], args[3]]));
+                let veh = Handle::from_cells([args[2], args[3]]);
+                let now = now_ms();
+                if TRACKER.matches_player_ped(ped) {
+                    TRACKER.observe_player_vehicle(veh, now);
+                } else {
+                    TRACKER.observe_world_handle(ped, now);
+                    TRACKER.observe_world_handle(veh, now);
+                    TRACKER.blacklist_npc_vehicle(veh);
                 }
             }
         }
@@ -611,8 +892,12 @@ extern "win64" fn detour_task_veh_drive(ctx: *mut GameNativeCallCtx) {
             if !c.args.is_null() && c.arg_count >= 4 {
                 let args = unsafe { std::slice::from_raw_parts(c.args, c.arg_count as usize) };
                 let ped = Handle::from_cells([args[0], args[1]]);
+                let veh = Handle::from_cells([args[2], args[3]]);
+                let now = now_ms();
                 if !TRACKER.matches_player_ped(ped) {
-                    TRACKER.blacklist_npc_vehicle(Handle::from_cells([args[2], args[3]]));
+                    TRACKER.observe_world_handle(ped, now);
+                    TRACKER.observe_world_handle(veh, now);
+                    TRACKER.blacklist_npc_vehicle(veh);
                 }
             }
         }
@@ -830,7 +1115,7 @@ fn init_worker() {
     log_line(
         "INFO",
         &format!(
-            "Better Scooter Bros v0.8.0 (Universal Linux) matched 1.0.2.1 image at base={base:#x} (ini={})",
+            "Better Scooter Bros v0.8.1 (Universal Linux) matched 1.0.2.1 image at base={base:#x} (ini={})",
             ini_path.display()
         ),
     );
@@ -848,7 +1133,7 @@ fn init_worker() {
             log_line(
                 "INFO",
                 &format!(
-                    "Better Scooter Bros v0.8.0 (Universal Linux) active (stay={}, autoEnter={}, onlyWhenInside={})",
+                    "Better Scooter Bros v0.8.1 (Universal Linux) active (stay={}, autoEnter={}, onlyWhenInside={})",
                     cfg.stay_in_vehicle_during_repair,
                     cfg.auto_enter_vehicle_on_call,
                     cfg.only_when_inside_vehicle,
@@ -913,7 +1198,9 @@ mod tests {
     #[test]
     fn keeps_player_in_repaired_current_car() {
         let t = active_tracker();
-        assert!(t.on_scooter_vehicle_prepared(MY_CAR, 1_000, MY_CAR));
+        let outcome = t.on_scooter_vehicle_prepared(MY_CAR, 1_000, MY_CAR);
+        assert!(outcome.opened_new_window);
+        assert!(outcome.is_repair);
         assert!(t.should_intercept_scooter_exit(1_500));
         assert!(!t.should_intercept_scooter_exit(5_500));
         assert_eq!(
@@ -923,8 +1210,79 @@ mod tests {
     }
 
     #[test]
+    fn option_3_on_keeps_player_outside_when_fixing_from_on_foot() {
+        let t = active_tracker();
+        t.observe_player_vehicle(MY_CAR, 500);
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Handle::ZERO);
+        t.blacklist_npc_vehicle(SCOOTER);
+        let repair = t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Handle::ZERO);
+        assert!(repair.is_repair);
+        assert!(!t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_on_keeps_player_outside_via_seq_baseline_without_tick() {
+        let real_player = Handle {
+            lo: 1,
+            hi: 0x0002_0003_6B36_6BCC,
+        };
+        let ambient_npc_veh = Handle {
+            lo: 2,
+            hi: 0x0002_0150_6B36_7340,
+        };
+        let existing_car = Handle {
+            lo: 3,
+            hi: 0x0002_0087_6B36_732B,
+        };
+        let repair_scooter = Handle {
+            lo: 4,
+            hi: 0x0002_02C0_6B36_7354,
+        };
+
+        let t = ScooterTracker::new();
+        t.active.store(true, Ordering::Release);
+        t.observe_player_ped(real_player, 1_000);
+        t.observe_world_handle(ambient_npc_veh, 1_500);
+        t.observe_world_handle(ambient_npc_veh, 3_500);
+        t.observe_world_handle(ambient_npc_veh, 5_500);
+
+        t.on_scooter_vehicle_prepared(repair_scooter, 10_000, Handle::ZERO);
+        t.blacklist_npc_vehicle(repair_scooter);
+        let repair = t.on_scooter_vehicle_prepared(existing_car, 10_010, Handle::ZERO);
+        assert!(repair.is_repair);
+        assert!(!t.should_intercept_scooter_exit(10_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(real_player, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
+        );
+    }
+
+    #[test]
+    fn option_3_off_warps_into_repaired_car_from_on_foot() {
+        let t = active_tracker();
+        t.auto_enter.store(false, Ordering::Relaxed);
+        t.only_when_inside.store(false, Ordering::Relaxed);
+        t.observe_player_vehicle(MY_CAR, 500);
+
+        t.on_scooter_vehicle_prepared(SCOOTER, 5_000, Handle::ZERO);
+        t.blacklist_npc_vehicle(SCOOTER);
+        let repair = t.on_scooter_vehicle_prepared(MY_CAR, 5_010, Handle::ZERO);
+        assert!(repair.is_repair);
+        assert!(t.should_intercept_scooter_exit(5_050));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            MY_CAR
+        );
+    }
+
+    #[test]
     fn auto_enters_new_car_and_skips_npc_scooter() {
         let t = active_tracker();
+        t.only_when_inside.store(false, Ordering::Relaxed);
         t.blacklist_npc_vehicle(SCOOTER);
         t.on_scooter_vehicle_prepared(SCOOTER, 1_000, Handle::ZERO);
         t.on_scooter_vehicle_prepared(NEW_CAR, 1_050, Handle::ZERO);
@@ -935,6 +1293,19 @@ mod tests {
                 |v| if v == SCOOTER { NPC } else { Handle::ZERO }
             ),
             NEW_CAR
+        );
+    }
+
+    #[test]
+    fn option_3_on_keeps_player_on_foot_for_delivered_car_too() {
+        let t = active_tracker();
+        t.blacklist_npc_vehicle(SCOOTER);
+        t.on_scooter_vehicle_prepared(SCOOTER, 1_000, Handle::ZERO);
+        t.on_scooter_vehicle_prepared(NEW_CAR, 1_050, Handle::ZERO);
+        assert!(!t.should_intercept_scooter_exit(1_500));
+        assert_eq!(
+            t.choose_best_target_vehicle(PLAYER, |_| true, |_| Handle::ZERO),
+            Handle::ZERO
         );
     }
 
