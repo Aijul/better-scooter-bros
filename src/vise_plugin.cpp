@@ -16,9 +16,6 @@
 
 namespace {
 
-// RAGE standard vehicle exit control index (F / Triangle / Y).
-constexpr int32_t kInputGroupMove = 0;
-constexpr int32_t kInputVehExit = 75;
 // How long a manual exit key press suppresses stay-in-vehicle protection.
 constexpr double kManualExitGraceSeconds = 2.0;
 
@@ -51,10 +48,18 @@ std::string FormatHex32(uint32_t value) {
     return oss.str();
 }
 
-bool ScanActiveScripts(vise::game::NativeInvoker inv, uint32_t targetHash, bool logNewThreads) {
-    inv.invoke_void(vise::natives::SCRIPT::SCRIPT_THREAD_ITERATOR_RESET);
-    bool targetActive = false;
+bool IsManualExitKeyHeld() {
+    // Keyboard 'F' (standard vehicle enter/exit key on PC).
+    return (GetAsyncKeyState('F') & 0x8000) != 0;
+}
 
+bool ScanActiveScripts(vise::game::NativeInvoker inv, uint32_t targetHash, bool logNewThreads) {
+    const vise::game::Script script(inv);
+    if (!script.reset_thread_iterator()) {
+        return false;
+    }
+
+    bool targetActive = false;
     for (int i = 0; i < 512; ++i) {
         const int32_t threadId = inv.call<int32_t>(
             vise::natives::SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID);
@@ -62,8 +67,7 @@ bool ScanActiveScripts(vise::game::NativeInvoker inv, uint32_t targetHash, bool 
             break;
         }
 
-        const uint32_t nameHash = inv.call<uint32_t>(
-            vise::natives::SCRIPT::GET_NAME_OF_SCRIPT_WITH_THIS_ID, threadId);
+        const uint32_t nameHash = script.script_name_hash_for_thread(threadId);
         if (nameHash == 0u) {
             continue;
         }
@@ -103,18 +107,15 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     }
 
     // Track manual exit input so the player can always leave the vehicle voluntarily.
-    const bool exitPressed =
-        inv.call<bool>(vise::natives::PAD::IS_CONTROL_PRESSED, kInputGroupMove, kInputVehExit) ||
-        inv.call<bool>(vise::natives::PAD::IS_CONTROL_JUST_PRESSED, kInputGroupMove, kInputVehExit);
-    if (exitPressed) {
+    if (IsManualExitKeyHeld()) {
         g_manualExitGraceRemaining = kManualExitGraceSeconds;
         g_wasSeatedInVehicle = false;
         g_trackedVehicle = {};
         return;
     }
 
-    const bool isInVehicle = inv.call<bool>(vise::natives::PED::IS_PED_IN_ANY_VEHICLE, ped, false);
     const auto currentVeh = player.current_vehicle(false);
+    const bool isInVehicle = currentVeh.valid();
     const auto lastVeh = player.current_vehicle(true);
 
     const bool targetScriptActive = ScanActiveScripts(inv, cfg.scooterBrosScriptHash, cfg.debugLog);
@@ -134,7 +135,7 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     g_scooterScriptWasActive = targetScriptActive;
 
     // Feature 2: Keep player seated when a scripted forced exit occurs without manual exit input.
-    if (isInVehicle && currentVeh.valid()) {
+    if (isInVehicle) {
         g_trackedVehicle = currentVeh.handle();
         g_wasSeatedInVehicle = true;
         return;
@@ -150,7 +151,8 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
     if (shouldProtect) {
         const vise::game::Vehicle veh(inv, g_trackedVehicle);
         if (veh.valid()) {
-            inv.invoke_void(vise::natives::TASK::CLEAR_PED_TASKS, ped);
+            // Verified 1.0.2.1 3-cell ABI: (Ped 16B, BOOL clear_secondary)
+            vise::game::Task::clear_ped_tasks(inv, ped, false);
             player.warp_into_vehicle(veh, -1);
             bsb::Logger::Instance().Debug("Prevented scripted forced vehicle exit; kept player in driver seat.");
             if (cfg.debugLog) {
@@ -166,24 +168,45 @@ void VISE_CALL OnScriptTick(void* /*user*/, double dtSeconds) {
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
-    const vise::Host api(host);
-    if (const auto status = api.check(); status != VISE_OK) {
-        return status;
+    // Initialize log immediately so even ABI or capability mismatches are visible.
+    const auto moduleDir = GetOwnModuleDirectory();
+    bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
+    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.1 (VISE SDK) entry called.");
+
+    if (!host || !info) {
+        bsb::Logger::Instance().Error("Null host or info pointer passed to VISE_PLUGIN_ENTRY.");
+        return VISE_ERR_INVALID_ARG;
     }
+
+    bsb::Logger::Instance().Info(
+        "Detected VISE host ABI " + std::to_string(host->abi_major) + "." +
+        std::to_string(host->abi_minor) + " (vtable size=" + std::to_string(host->size) + ").");
+
+    // Accept any VISE 1.x host that provides the core slots we actually use,
+    // rather than rejecting older VODKA-bundled VISE releases (< 1.11).
+    if (host->abi_major != VISE_ABI_MAJOR) {
+        bsb::Logger::Instance().Error("Unsupported VISE ABI major version.");
+        return VISE_ERR_ABI_MISMATCH;
+    }
+
+    const vise::Host api(host);
     if (g_host) {
         return VISE_ERR_ALREADY_REGISTERED;
     }
-    if (!host->unregister_tick || !api.has_capability("script_tick")) {
+
+    const std::size_t minRequiredSize =
+        offsetof(vise_host_api_v1, invoke_native) + sizeof(host->invoke_native);
+    if (host->size < minRequiredSize || !host->register_tick || !host->unregister_tick || !host->invoke_native) {
+        bsb::Logger::Instance().Error("VISE host is missing required tick/native vtable slots.");
         return VISE_ERR_NOT_SUPPORTED;
     }
-    if (const auto status = vise::fill_info(info, "Better Scooter Bros", "0.2.0", "Aijul");
-        status != VISE_OK) {
-        return status;
-    }
 
-    const auto moduleDir = GetOwnModuleDirectory();
-    bsb::Logger::Instance().Initialize(moduleDir / "BetterScooterBros.log");
-    bsb::Logger::Instance().Info("Better Scooter Bros v0.2.0 (VISE SDK) initializing...");
+    info->size = sizeof(*info);
+    info->abi_major = VISE_ABI_MAJOR;
+    info->abi_minor = host->abi_minor;
+    info->name = vise::Host::view("Better Scooter Bros");
+    info->version = vise::Host::view("0.2.1");
+    info->author = vise::Host::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
     cfg.Load(moduleDir / "BetterScooterBros.ini");
@@ -191,12 +214,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 
     if (const auto status = api.register_tick(OnScriptTick, nullptr, &g_tickHandle);
         status != VISE_OK) {
-        bsb::Logger::Instance().Error("Failed to register VISE script_tick callback.");
+        bsb::Logger::Instance().Error("Failed to register VISE script_tick callback (status=" + std::to_string(status) + ").");
         return status;
     }
 
     g_host = api;
-    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.0 loaded via VISE C++ SDK.");
+    g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.1 loaded via VISE C++ SDK.");
     bsb::Logger::Instance().Info("VISE script_tick registered successfully.");
     return VISE_OK;
 }
@@ -207,7 +230,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     }
 
     if (g_host.unregister_tick(g_tickHandle) == VISE_OK) {
-        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.0 unloaded.");
+        g_host.log(VISE_LOG_INFO, "Better Scooter Bros v0.2.1 unloaded.");
     }
 
     g_host = vise::Host(nullptr);
