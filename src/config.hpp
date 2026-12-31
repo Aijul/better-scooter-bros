@@ -16,8 +16,8 @@ struct Config {
     bool stayInVehicleDuringRepair = true;
 
     // [Advanced]
-    // Optional JOAAT32 hash of the Scooter Bros script thread (0 = auto-detect heuristic).
-    std::uint32_t scooterBrosScriptHash = 0;
+    // JOAAT32 hash of the Scooter Bros script thread (verified 1.0.2.1: 0xAD7C5F4A).
+    std::uint32_t scooterBrosScriptHash = 0xAD7C5F4Au;
 
     static Config& Instance();
     void Load(const std::filesystem::path& iniPath);

@@ -111,8 +111,8 @@ void Config::SaveDefault(const std::filesystem::path& iniPath) const {
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
          << "StayInVehicleDuringRepair=true\n\n"
          << "[Advanced]\n"
-         << "; Optional JOAAT32 hash of the Scooter Bros script thread (0 = automatic heuristic)\n"
-         << "ScooterBrosScriptHash=0x0\n";
+         << "; JOAAT32 hash of the Scooter Bros script thread (verified 1.0.2.1: 0xAD7C5F4A)\n"
+         << "ScooterBrosScriptHash=0xAD7C5F4A\n";
 }
 
 } // namespace bsb

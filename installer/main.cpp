@@ -154,7 +154,10 @@ bool WriteIniFromCheckboxes(const std::filesystem::path& iniPath) {
          << "; Automatically enter the nearby/target vehicle every time you call Scooter Bros\n"
          << "AutoEnterVehicleOnCall=" << (IsChecked(g_autoEnterChk) ? "true" : "false") << "\n"
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
-         << "StayInVehicleDuringRepair=" << (IsChecked(g_stayInCarChk) ? "true" : "false") << "\n";
+         << "StayInVehicleDuringRepair=" << (IsChecked(g_stayInCarChk) ? "true" : "false") << "\n\n"
+         << "[Advanced]\n"
+         << "; JOAAT32 hash of the Scooter Bros script thread (verified 1.0.2.1: 0xAD7C5F4A)\n"
+         << "ScooterBrosScriptHash=0xAD7C5F4A\n";
 
     return file.good();
 }
