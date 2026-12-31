@@ -29,9 +29,10 @@ jobs:
       - name: Stage Windows artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/installer, dist/asi-only | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/installer, dist/asi-vise, dist/dll-standalone | Out-Null
           Copy-Item build/Release/BetterScooterBros.asi, build/Release/BetterScooterBrosInstaller.exe, BetterScooterBros.ini, installer/INSTALL.txt dist/installer/
-          Copy-Item build/Release/BetterScooterBros.asi, BetterScooterBros.ini dist/asi-only/
+          Copy-Item build/Release/BetterScooterBros.asi, BetterScooterBros.ini dist/asi-vise/
+          Copy-Item build/Release/BetterScooterBros.dll, BetterScooterBros.ini dist/dll-standalone/
 
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
@@ -39,11 +40,17 @@ jobs:
           name: BetterScooterBros-Windows-x64-Installer
           path: dist/installer/
 
-      - name: Upload Windows ASI-Only artifact
+      - name: Upload Windows ASI (VISE) artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BetterScooterBros-Windows-x64-ASI-Only
-          path: dist/asi-only/
+          name: BetterScooterBros-Windows-x64-ASI-VISE
+          path: dist/asi-vise/
+
+      - name: Upload Windows DLL (No VISE) artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterScooterBros-Windows-x64-DLL-Standalone
+          path: dist/dll-standalone/
 
   build-linux-mingw:
     name: Linux Cross-Build (On Hold - Manual Only)
@@ -73,7 +80,7 @@ jobs:
       - name: Stage artifact
         run: |
           mkdir -p dist/mingw
-          cp build/BetterScooterBros.asi build/BetterScooterBrosInstaller.exe BetterScooterBros.ini dist/mingw/
+          cp build/BetterScooterBros.asi build/BetterScooterBros.dll build/BetterScooterBrosInstaller.exe BetterScooterBros.ini dist/mingw/
 
       - name: Upload MinGW artifact
         uses: actions/upload-artifact@v4
