@@ -7,6 +7,7 @@
 #include "config.hpp"
 #include "logger.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
@@ -204,9 +205,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
-    info->name = vise::Host::view("Better Scooter Bros");
-    info->version = vise::Host::view("0.2.1");
-    info->author = vise::Host::view("Aijul");
+    info->name = vise::view("Better Scooter Bros");
+    info->version = vise::view("0.2.1");
+    info->author = vise::view("Aijul");
 
     auto& cfg = bsb::Config::Instance();
     cfg.Load(moduleDir / "BetterScooterBros.ini");
