@@ -21,9 +21,6 @@ Each release on [GitHub Releases](https://github.com/Aijul/better-scooter-bros/r
 1. Download `BetterScooterBros-vX.Y.Z-Windows-x64-ASI-Only.zip` (or standalone `BetterScooterBros.asi`).
 2. Copy `BetterScooterBros.asi` and `BetterScooterBros.ini` into your VISE `plugins/` folder.
 
-## How It Works (Reverse Engineering)
-See [docs/REVERSE_ENGINEERING.md](docs/REVERSE_ENGINEERING.md) for the full technical breakdown of how Scooter Bros' repair and delivery sequence was traced on `1.0.2.1` (including the exact native RVAs, why `TASK_LEAVE_VEHICLE` wasn't the culprit, and how the `SET_ENTITY_COORDS_NO_OFFSET` hooks and NPC scooter blacklist work).
-
 ## Building from Source (Windows x64)
 Requires CMake 3.20+ and a C++20 compiler (MSVC / Visual Studio Build Tools or MinGW-w64):
 

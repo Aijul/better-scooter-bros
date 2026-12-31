@@ -21,3 +21,7 @@ cmake-build-*/
 *.ilk
 *.obj
 *.log
+
+# Private local planning & reverse-engineering notes
+ROADMAP.md
+docs/
