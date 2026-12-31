@@ -10,7 +10,7 @@ Available in **three editions**:
 ## Features
 - **Option 1 — `StayInVehicleDuringRepair`** (`true`): Fixing a car with Scooter Bros does not force the player out onto the sidewalk — works on every vehicle type.
 - **Option 2 — `AutoEnterVehicleOnCall`** (`true`): Calling Scooter Bros to deliver a new car automatically puts the player into the newly delivered vehicle's driver seat (without touching Scooter Bros' scooter).
-  - **Linux :** Can be toggled live anytime in **Pause → Settings → PengVIn → Mods → Better Scooter Bros**, or via the rebindable **`Ctrl+F8`** hotkey (with corner toast feedback).
+  - **Linux :** Can be toggled live anytime.
   - **Windows:** Configurable via `BetterScooterBros.ini` or the Installer GUI.
 - **`OnlyWhenInsideVehicle`** (`true`): Controls whether Option 1 stay-in-vehicle behavior applies only when the player is already seated in a vehicle.
 
