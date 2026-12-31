@@ -129,7 +129,7 @@ void LoadIniIntoCheckboxes(const std::filesystem::path& iniPath) {
         if (key == "onlywheninsidevehicle") {
             SetChecked(g_onlyInVehicleChk, ParseBool(val, true));
         } else if (key == "autoentervehicleoncall") {
-            SetChecked(g_autoEnterChk, ParseBool(val, false));
+            SetChecked(g_autoEnterChk, ParseBool(val, true));
         } else if (key == "stayinvehicleduringrepair") {
             SetChecked(g_stayInCarChk, ParseBool(val, true));
         } else if (key == "debuglog") {
@@ -151,13 +151,10 @@ bool WriteIniFromCheckboxes(const std::filesystem::path& iniPath) {
          << "[VehicleBehavior]\n"
          << "; Only activate stay-in-vehicle behavior when the player is already inside a vehicle\n"
          << "OnlyWhenInsideVehicle=" << (IsChecked(g_onlyInVehicleChk) ? "true" : "false") << "\n"
-         << "; Automatically enter the nearby/target vehicle every time you call Scooter Bros\n"
+         << "; Automatically enter the newly delivered vehicle when calling Scooter Bros\n"
          << "AutoEnterVehicleOnCall=" << (IsChecked(g_autoEnterChk) ? "true" : "false") << "\n"
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
-         << "StayInVehicleDuringRepair=" << (IsChecked(g_stayInCarChk) ? "true" : "false") << "\n\n"
-         << "[Advanced]\n"
-         << "; JOAAT32 hash of the Scooter Bros script thread (verified 1.0.2.1: 0xAD7C5F4A)\n"
-         << "ScooterBrosScriptHash=0xAD7C5F4A\n";
+         << "StayInVehicleDuringRepair=" << (IsChecked(g_stayInCarChk) ? "true" : "false") << "\n";
 
     return file.good();
 }
@@ -449,7 +446,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             16, 102, 480, 22,
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdAutoEnterChk)), nullptr, nullptr);
         SendMessageW(g_autoEnterChk, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
-        SetChecked(g_autoEnterChk, false);
+        SetChecked(g_autoEnterChk, true);
 
         g_stayInCarChk = CreateWindowExW(
             0, L"BUTTON", L"Stay in vehicle during repair (StayInVehicleDuringRepair)",

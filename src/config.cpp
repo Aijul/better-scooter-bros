@@ -4,9 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <fstream>
-#include <iomanip>
 #include <string>
 
 namespace bsb {
@@ -31,12 +29,6 @@ bool ParseBool(const std::string& raw, bool fallback) {
     if (lower == "true" || lower == "1" || lower == "yes" || lower == "on") return true;
     if (lower == "false" || lower == "0" || lower == "no" || lower == "off") return false;
     return fallback;
-}
-
-std::uint32_t ParseU32(const std::string& raw, std::uint32_t fallback) {
-    char* endPtr = nullptr;
-    const unsigned long val = std::strtoul(raw.c_str(), &endPtr, 0);
-    return (endPtr != raw.c_str()) ? static_cast<std::uint32_t>(val) : fallback;
 }
 
 } // namespace
@@ -84,8 +76,6 @@ void Config::Load(const std::filesystem::path& iniPath) {
             autoEnterVehicleOnCall = ParseBool(val, autoEnterVehicleOnCall);
         } else if (key == "stayinvehicleduringrepair") {
             stayInVehicleDuringRepair = ParseBool(val, stayInVehicleDuringRepair);
-        } else if (key == "scooterbrosscripthash") {
-            scooterBrosScriptHash = ParseU32(val, scooterBrosScriptHash);
         }
     }
 
@@ -106,13 +96,10 @@ void Config::SaveDefault(const std::filesystem::path& iniPath) const {
          << "[VehicleBehavior]\n"
          << "; Only activate stay-in-vehicle behavior when the player is already inside a vehicle\n"
          << "OnlyWhenInsideVehicle=true\n"
-         << "; Automatically enter the nearby/target vehicle every time you call Scooter Bros\n"
-         << "AutoEnterVehicleOnCall=false\n"
+         << "; Automatically enter the newly delivered vehicle when calling Scooter Bros\n"
+         << "AutoEnterVehicleOnCall=true\n"
          << "; Prevent the character from being forced out of the car when fixing it from inside\n"
-         << "StayInVehicleDuringRepair=true\n\n"
-         << "[Advanced]\n"
-         << "; JOAAT32 hash of the Scooter Bros script thread (verified 1.0.2.1: 0xAD7C5F4A)\n"
-         << "ScooterBrosScriptHash=0xAD7C5F4A\n";
+         << "StayInVehicleDuringRepair=true\n";
 }
 
 } // namespace bsb
